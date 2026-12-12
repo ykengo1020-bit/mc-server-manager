@@ -1,0 +1,2 @@
+package org.bukkit.event.inventory;
+public class InventoryClickEvent extends InventoryInteractEvent { public int getRawSlot(){return 0;} public org.bukkit.inventory.Inventory getClickedInventory(){return null;} }

@@ -1,0 +1,560 @@
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage, Tray, Menu, Notification } = require('electron');
+const fs = require('fs');
+const { execFile } = require('child_process');
+const path = require('path');
+const os = require('os');
+const { Manager } = require('./src/manager');
+const { Extras } = require('./src/extras');
+const { More } = require('./src/more');
+const { WebPanel } = require('./src/webpanel');
+const { spawn } = require('child_process');
+const { download } = require('./src/net');
+const providers = require('./src/providers');
+
+let win = null;
+let manager = null;
+let closing = false;
+
+function send(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+// ログは量が多いので100msごとにまとめて送る
+const logBuffer = new Map();
+setInterval(() => {
+  if (logBuffer.size === 0) return;
+  for (const [id, lines] of logBuffer) send('logs', id, lines);
+  logBuffer.clear();
+}, 100);
+
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+    }
+  }
+  return out;
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 980,
+    minHeight: 620,
+    backgroundColor: '#16181c',
+    title: 'MC Server Manager',
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, 'renderer', 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.on('console-message', (_e, level, message, line, source) => {
+    if (level >= 3) crashLog(`[renderer error] ${message} (${source}:${line})`);
+  });
+  win.webContents.on('did-fail-load', (_e, code, desc) => crashLog(`[load failed] ${code} ${desc}`));
+  // ファイルをドロップしたときに、ウィンドウがそのファイルの表示に切り替わらないようにする
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('closed', () => crashLog('[window closed]'));
+
+  // 作業中、または設定が「タスクトレイに残す」なら、閉じてもバックグラウンドで続ける
+  win.on('close', (e) => {
+    if (closing) return;
+    if (manager.busy || manager.settings().closeAction === 'tray') {
+      e.preventDefault();
+      win.hide();
+      ensureTray();
+      notify(manager.busy
+        ? '作業をバックグラウンドで続けています。終わったらお知らせします(タスクバー右下のアイコンから開けます)'
+        : 'バックグラウンドで動いています。タスクバー右下のアイコンから開けます');
+      return;
+    }
+    // サーバーが動いていたら全部止めてから閉じる
+    if (manager.runningCount() === 0) return;
+    e.preventDefault();
+    closing = true;
+    send('closing');
+    manager.stopAll().finally(() => {
+      win.destroy();
+      app.quit();
+    });
+  });
+}
+
+// ---------- アプリ自体の更新 ----------
+// 新しい版は resources\app.asar.new に置かれる(アプリを開いたままでも置ける)。再起動のときに入れ替える
+function newAsarPath() {
+  return path.join(process.resourcesPath, 'app.asar.new');
+}
+/** asarの中の package.json から version を読む */
+function asarVersion(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const head = Buffer.alloc(16);
+    fs.readSync(fd, head, 0, 16, 0);
+    const headerSize = head.readUInt32LE(4);
+    const jsonLen = head.readUInt32LE(12);
+    const json = Buffer.alloc(jsonLen);
+    fs.readSync(fd, json, 0, jsonLen, 16);
+    const header = JSON.parse(json.toString('utf8'));
+    const pj = header.files && header.files['package.json'];
+    if (!pj) return null;
+    const buf = Buffer.alloc(Number(pj.size));
+    fs.readSync(fd, buf, 0, buf.length, 8 + headerSize + Number(pj.offset));
+    return JSON.parse(buf.toString('utf8')).version || null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+const cmpVersion = (a, b) => {
+  const x = String(a).split('.').map(Number);
+  const y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+};
+function pendingUpdate() {
+  try {
+    const f = newAsarPath();
+    if (!app.isPackaged && !fs.existsSync(f)) return null;
+    if (!fs.existsSync(f)) return null;
+    const v = asarVersion(f);
+    if (!v || cmpVersion(v, app.getVersion()) <= 0) return null;
+    return { version: v, current: app.getVersion() };
+  } catch (err) {
+    crashLog('[update] ' + err.message);
+    return null;
+  }
+}
+// GitHubのリリースから新しい版を探して、app.asar.new としてダウンロードしておく
+const UPDATE_REPO = 'ykengo1020-bit/mc-server-manager';
+let updateChecking = null;
+function checkGithubUpdate(manual) {
+  if (updateChecking) return updateChecking;
+  updateChecking = (async () => {
+    try {
+      if (!app.isPackaged) return { status: 'dev' };
+      const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers: { 'User-Agent': 'MCServerManager', Accept: 'application/vnd.github+json' } });
+      if (res.status === 404) return { status: 'none' };
+      if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+      const rel = await res.json();
+      const version = String(rel.tag_name || '').replace(/^v/, '');
+      if (!version || cmpVersion(version, app.getVersion()) <= 0) return { status: 'latest', version: app.getVersion() };
+      const pending = pendingUpdate();
+      if (pending && cmpVersion(pending.version, version) >= 0) return { status: 'ready', version: pending.version };
+      const asset = (rel.assets || []).find((a) => a.name === 'app.asar');
+      if (!asset) return { status: 'latest', version: app.getVersion() };
+      const sha256 = /^sha256:([0-9a-f]{64})$/.exec(asset.digest || '');
+      const tmp = path.join(process.resourcesPath, 'app.asar.download');
+      await download(asset.browser_download_url, tmp, null, sha256 ? { sha256: sha256[1] } : {});
+      if (asarVersion(tmp) !== version) { fs.rmSync(tmp, { force: true }); throw new Error('ダウンロードしたファイルのバージョンが合いません'); }
+      fs.renameSync(tmp, newAsarPath());
+      crashLog(`[update] downloaded ${version}`);
+      send('app-update');
+      return { status: 'ready', version, notes: rel.body || '' };
+    } catch (err) {
+      crashLog('[update] ' + err.message);
+      if (manual) throw new Error('更新を確認できませんでした: ' + err.message);
+      return { status: 'error' };
+    } finally {
+      setTimeout(() => { updateChecking = null; }, 0);
+    }
+  })();
+  return updateChecking;
+}
+
+/** サーバーを止めて、入れ替え用のスクリプトを動かしてから終了する */
+async function applyAppUpdate() {
+  const u = pendingUpdate();
+  if (!u) throw new Error('新しいバージョンが見つかりません');
+  if (process.platform !== 'win32') throw new Error('自動更新はWindowsのみ対応です');
+  if (manager.busy) throw new Error('作業中です。終わってから更新してください');
+  const res = process.resourcesPath;
+  const script = path.join(app.getPath('temp'), 'mcsm-update.cmd');
+  const q = (s) => `"${s}"`;
+  fs.writeFileSync(script, [
+    '@echo off',
+    'chcp 65001 >nul',
+    ':wait',
+    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)`,
+    'timeout /t 1 /nobreak >nul',
+    `copy /y ${q(path.join(res, 'app.asar'))} ${q(path.join(res, 'app.asar.old'))} >nul`,
+    `move /y ${q(path.join(res, 'app.asar.new'))} ${q(path.join(res, 'app.asar'))} >nul`,
+    `start "" ${q(process.execPath)}`,
+    '',
+  ].join('\r\n'), 'utf8');
+  spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  crashLog(`[update] ${u.current} -> ${u.version}`);
+  quitAll();
+  return true;
+}
+
+// ---------- タスクトレイ(バックグラウンド) ----------
+let tray = null;
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function quitAll() {
+  closing = true;
+  send('closing');
+  manager.stopAll().finally(() => {
+    if (tray) { tray.destroy(); tray = null; }
+    if (win && !win.isDestroyed()) win.destroy();
+    app.quit();
+  });
+}
+function ensureTray() {
+  if (tray) return;
+  const iconFile = path.join(__dirname, 'renderer', 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png');
+  tray = new Tray(nativeImage.createFromPath(iconFile).resize({ width: 16, height: 16 }));
+  tray.setToolTip('MC Server Manager');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '開く', click: showWindow },
+    { type: 'separator' },
+    { label: '終了 (サーバーを止めて終了)', click: () => { if (manager.busy) { showWindow(); dialog.showMessageBox(win, { type: 'info', message: '作業中です', detail: '作業が終わってから終了してください。' }); return; } quitAll(); } },
+  ]));
+  tray.on('click', showWindow);
+  tray.on('double-click', showWindow);
+}
+function notify(body) {
+  try { if (Notification.isSupported()) new Notification({ title: 'MC Server Manager', body }).show(); } catch { /* */ }
+}
+
+// デスクトップとスタートメニューにショートカットを作る(Windowsのみ)
+function createShortcuts() {
+  if (process.platform !== 'win32' || !app.isPackaged) return { ok: false, reason: '開発モードでは作れません' };
+  const exe = process.execPath;
+  const opts = {
+    target: exe,
+    cwd: path.dirname(exe),
+    icon: fs.existsSync(path.join(path.dirname(exe), 'icon.ico')) ? path.join(path.dirname(exe), 'icon.ico') : exe,
+    iconIndex: 0,
+    description: 'MC Server Manager',
+    appUserModelId: APP_ID,
+  };
+  const places = [
+    path.join(app.getPath('desktop'), 'MC Server Manager.lnk'),
+    path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'MC Server Manager.lnk'),
+  ];
+  const done = [];
+  for (const lnk of places) {
+    const op = fs.existsSync(lnk) ? 'replace' : 'create';
+    if (shell.writeShortcutLink(lnk, op, opts)) done.push(lnk);
+  }
+  return { ok: done.length > 0, places: done };
+}
+
+// ---------- ファイアウォール(LANの友達が入れるようにする) ----------
+
+const ruleName = (port) => `MC Server Manager ${port}`;
+
+function powershell(command) {
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { windowsHide: true }, (err, stdout) =>
+      resolve({ ok: !err, out: String(stdout || '').trim() })
+    );
+  });
+}
+
+function publicPorts() {
+  const web = manager.settings().web || {};
+  return [...new Set([manager.cfg.proxy && manager.cfg.proxy.port, ...manager.cfg.servers.filter((s) => s.standalone).map((s) => s.port), web.enabled && (web.port || 8123)].filter(Boolean))];
+}
+/** 統合版(Geyser)用のUDPポート */
+function udpPorts() {
+  return [...new Set(manager.cfg.geyserUdp || [])];
+}
+const udpRule = (p) => `MC Server Manager UDP ${p}`;
+
+async function firewallStatus() {
+  const ports = publicPorts();
+  if (process.platform !== 'win32' || !ports.length) return { supported: false };
+  const checks = [...ports.map((p) => `[bool](Get-NetFirewallRule -DisplayName '${ruleName(p)}' -ErrorAction SilentlyContinue)`), ...udpPorts().map((p) => `[bool](Get-NetFirewallRule -DisplayName '${udpRule(p)}' -ErrorAction SilentlyContinue)`)].join(' -and ');
+  const r = await powershell(`if (${checks}) { 'yes' } else { 'no' }`);
+  return { supported: true, open: r.out === 'yes', port: ports.join(', ') };
+}
+
+/** 管理者権限(UACの確認)でポートを開放し、Javaへのブロック設定があれば消す */
+async function openFirewall() {
+  if (process.platform !== 'win32' || !publicPorts().length) return { ok: false };
+  const javas = [];
+  try {
+    for (const d of fs.readdirSync(manager.runtimesDir)) {
+      const stack = [path.join(manager.runtimesDir, d)];
+      while (stack.length) {
+        const cur = stack.pop();
+        for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
+          const p = path.join(cur, e.name);
+          if (e.isDirectory()) stack.push(p);
+          else if (/^javaw?\.exe$/i.test(e.name)) javas.push(p);
+        }
+      }
+    }
+  } catch (_) { /* */ }
+  const q = (s) => `'${s.replace(/'/g, "''")}'`;
+  const script = [
+    `$javas = @(${javas.map(q).join(',')})`,
+    'foreach ($j in $javas) {',
+    '  Get-NetFirewallApplicationFilter -Program $j -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Action -eq "Block" } | Remove-NetFirewallRule -ErrorAction SilentlyContinue',
+    `  New-NetFirewallRule -DisplayName ('MC Server Manager Java') -Direction Inbound -Program $j -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null`,
+    '}',
+    ...publicPorts().flatMap((p) => [
+      `Remove-NetFirewallRule -DisplayName ${q(ruleName(p))} -ErrorAction SilentlyContinue`,
+      `New-NetFirewallRule -DisplayName ${q(ruleName(p))} -Direction Inbound -Protocol TCP -LocalPort ${p} -Action Allow -Profile Any | Out-Null`,
+    ]),
+    ...udpPorts().flatMap((p) => [
+      `Remove-NetFirewallRule -DisplayName ${q(udpRule(p))} -ErrorAction SilentlyContinue`,
+      `New-NetFirewallRule -DisplayName ${q(udpRule(p))} -Direction Inbound -Protocol UDP -LocalPort ${p} -Action Allow -Profile Any | Out-Null`,
+    ]),
+  ].join('\r\n');
+  const file = path.join(app.getPath('temp'), 'mcsm-firewall.ps1');
+  fs.writeFileSync(file, '\ufeff' + script, 'utf8'); // BOM付きUTF-8(日本語パス対策)
+  await powershell(`Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "${file}"'`);
+  return firewallStatus();
+}
+
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (_e, ...args) => fn(...args));
+}
+
+// ---------- 落ちたときの記録 (AppData\\Roaming\\MC Server Manager\\crash.log) ----------
+function crashLog(msg) {
+  try {
+    fs.appendFileSync(path.join(app.getPath('userData'), 'crash.log'), `${new Date().toLocaleString('ja-JP')} ${msg}\n`);
+  } catch (_) { /* */ }
+}
+process.on('uncaughtException', (e) => crashLog('[main] ' + (e && e.stack || e)));
+process.on('unhandledRejection', (e) => crashLog('[main promise] ' + (e && e.stack || e)));
+app.on('render-process-gone', (_e, _wc, d) => crashLog(`[renderer gone] ${d.reason} code=${d.exitCode}`));
+app.on('child-process-gone', (_e, d) => crashLog(`[child gone] ${d.type} ${d.reason} code=${d.exitCode}`));
+
+const APP_ID = 'local.mcservermanager';
+
+// 2つ目を起動しようとしたら、新しく開かずに今のウィンドウを前に出す(設定ファイルの取り合いを防ぐ)
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
+}
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+
+app.whenReady().then(() => {
+  if (!app.hasSingleInstanceLock()) return;
+  crashLog(`[start] v${app.getVersion()} exe=${process.execPath}`);
+  // 初回起動時だけショートカットを自動で作る
+
+  manager = new Manager(
+    path.join(app.getPath('documents'), 'MCServerManager'),
+    path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'MCServerManager', 'runtimes')
+  );
+
+  manager.on('log', (id, line) => {
+    if (!logBuffer.has(id)) logBuffer.set(id, []);
+    logBuffer.get(id).push(line);
+  });
+  manager.on('status', (id, status) => send('status', id, status));
+  manager.on('task', (msg) => send('task', msg));
+  manager.on('changed', () => send('changed'));
+  // ウィンドウを閉じている間に作業が終わったら知らせる
+  manager.on('busy-end', () => {
+    if (win && !win.isDestroyed() && !win.isVisible()) notify('作業が終わりました。トレイのアイコンから開いて確認してください');
+  });
+
+  handle('state', () => manager.state());
+  handle('info', () => ({
+    baseDir: manager.baseDir,
+    addresses: lanAddresses(),
+    totalMemMB: Math.floor(os.totalmem() / 1048576),
+    version: app.getVersion(),
+  }));
+  handle('logs', (id) => manager.getLogs(id));
+  handle('versions', async (type) => {
+    if (type === 'paper') return providers.paperVersions();
+    if (type === 'fabric') return providers.fabricVersions();
+    if (type === 'forge') return providers.forgeVersions();
+    if (type === 'neoforge') return providers.neoforgeVersions();
+    if (type === 'vanilla') return providers.vanillaVersions();
+    if (type === 'spigot') return providers.spigotVersions();
+    throw new Error('未対応の種類です: ' + type);
+  });
+  handle('createNetwork', (opts) => manager.createNetwork(opts));
+  handle('createServer', (opts) => manager.createServer(opts));
+  handle('renameServer', (id, name) => manager.renameServer(id, name));
+  // ---- 追加機能 ----
+  const extras = new Extras(manager);
+  const busyTask = (fn) => manager._withBusy(fn);
+  handle('listBackups', (id) => extras.listBackups(id));
+  handle('backup', (id, kind) => busyTask(async () => { const n = await extras.backup(id, { kind }); manager._task(`✅ バックアップを作りました: ${n}`); }));
+  handle('restoreBackup', (id, file) => busyTask(() => extras.restore(id, file)));
+  handle('deleteBackup', (id, file) => extras.deleteBackup(id, file));
+  handle('openBackupFolder', async (id) => { const d = extras.backupDir(id); fs.mkdirSync(d, { recursive: true }); return shell.openPath(d); });
+  handle('setSchedules', (id, list) => extras.setSchedules(id, list));
+  handle('getStats', () => extras.getStats());
+  handle('listFiles', (id, rel) => extras.listFiles(id, rel));
+  handle('readFile', (id, rel) => extras.readFile(id, rel));
+  handle('writeFile', (id, rel, content) => extras.writeFile(id, rel, content));
+  handle('trashFile', async (id, rel) => { const { abs, root } = extras._safe(id, rel); if (abs === root) throw new Error('サーバーのフォルダそのものは消せません'); await shell.trashItem(abs); });
+  handle('openFileExternal', async (id, rel) => { const { abs } = extras._safe(id, rel); const err = await shell.openPath(abs); if (err) throw new Error(err); });
+  handle('checkUpdate', (id) => extras.checkUpdate(id));
+  handle('applyUpdate', (id) => busyTask(() => extras.applyUpdate(id)));
+  handle('cloneServer', (id, opts) => busyTask(() => extras.cloneServer(id, opts)));
+  handle('testDiscord', (url) => extras.sendDiscord('✅ MC Server Manager からのテスト通知です', url));
+  handle('openPlayit', () => busyTask(() => extras.openPlayit(async (p) => { const err = await shell.openPath(p); if (err) throw new Error(err); })));
+  handle('setPublicAddress', (id, addr) => extras.setPublicAddress(id, addr));
+  manager.on('players', (id) => send('players', id));
+  // ---- 追加機能 その2 ----
+  manager.bundledActionsJar = path.join(__dirname, 'bundled', 'MCSMActions.jar');
+  const more = new More(manager);
+  const web = new WebPanel(manager, extras);
+  web.apply().catch((err) => crashLog('[web] ' + err.message));
+  handle('exportMrpack', async (id, opts) => {
+    const e = manager.entry(id);
+    const r = await dialog.showSaveDialog(win, { title: '友達用のmodpackを保存', defaultPath: path.join(app.getPath('desktop'), `${(e && (e.displayName || e.name) || id).replace(/[\\/:*?"<>|]/g, '_')}.mrpack`), filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
+    if (r.canceled || !r.filePath) return null;
+    return busyTask(async () => { const out = await more.exportMrpack(id, r.filePath, opts || {}); shell.showItemInFolder(r.filePath); return out; });
+  });
+  handle('pickServerFolder', async () => {
+    const r = await dialog.showOpenDialog(win, { title: '取り込むサーバーのフォルダを選択', properties: ['openDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  handle('analyzeFolder', (dir) => more.analyzeFolder(dir));
+  handle('importFolder', (opts) => busyTask(() => more.importFolder(opts)));
+  handle('hubMenuInfo', () => more.hubMenuInfo());
+  handle('createHubMenu', (opts) => more.createHubMenu(opts || {}));
+  handle('geyserStatus', (id) => more.geyserStatus(id));
+  handle('installGeyser', (id) => busyTask(() => more.installGeyser(id)));
+  handle('aikarFlags', () => more.aikarFlags());
+  handle('installChunky', (id) => busyTask(() => more.installChunky(id)));
+  handle('setFolder', (ids, folder) => more.setFolder(ids, folder));
+  handle('renameFolder', (a, b) => more.renameFolder(a, b));
+  handle('toggleFolder', (name, collapsed) => more.toggleFolder(name, collapsed));
+  handle('addonUpdateAll', (id) => busyTask(async () => { const r = await manager.addons(id).updateAll((m) => manager._task(m)); manager._task(`✅ ${r.updated}個を更新しました${r.deps.length ? ` / 前提を${r.deps.length}個追加しました` : ''}`); return r; }));
+  handle('addonFixDeps', (id) => busyTask(async () => { const r = await manager.addons(id).fixDependencies((m) => manager._task(m)); manager._task(r.length ? `✅ 足りなかった前提を ${r.length} 個入れました` : '✅ 足りない前提はありませんでした'); return r; }));
+  handle('disableMod', async (id, file) => {
+    const dir = path.join(manager.dirOf(id), 'mods');
+    const safe = path.basename(file);
+    fs.renameSync(path.join(dir, safe), path.join(dir, safe + '.disabled'));
+    await manager.updateServer(id, { dismissProblems: true });
+  });
+  handle('webStatus', () => web.status());
+  handle('setWeb', async (opts) => { manager.setSettings({ web: { ...(manager.settings().web || {}), ...opts } }); return web.apply(); });
+  handle('resetWebToken', async () => { manager.setSettings({ web: { ...(manager.settings().web || {}), token: require('crypto').randomBytes(12).toString('base64url') } }); return web.apply(); });
+  // ---- アプリの更新 (resources\\app.asar.new があれば再起動で入れ替える) ----
+  handle('appUpdateInfo', () => pendingUpdate());
+  handle('applyAppUpdate', () => applyAppUpdate());
+  handle('checkGithubUpdate', () => checkGithubUpdate(true));
+  // 起動して少ししてから・その後6時間ごとに確認
+  if (manager.settings().autoUpdate !== false) {
+    setTimeout(() => checkGithubUpdate(false), 15 * 1000);
+    setInterval(() => { if (manager.settings().autoUpdate !== false) checkGithubUpdate(false); }, 6 * 3600 * 1000);
+  }
+  handle('setPort', (id, port) => manager.setPort(id, port));
+  handle('setConnection', (id, standalone) => manager.setConnection(id, standalone));
+  // modpack (zip / mrpack)
+  handle('pickModpack', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'modpackのファイルを選択', properties: ['openFile'], filters: [{ name: 'modpack', extensions: ['zip', 'mrpack'] }] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  handle('analyzeModpack', (file) => manager.analyzeModpack(file));
+  handle('importModpack', (opts) => manager.importModpack(opts));
+  handle('deleteServer', (id) => manager.deleteServer(id));
+  handle('updateServer', (id, patch) => manager.updateServer(id, patch));
+  handle('start', (id) => manager.startWithProxy(id));
+  handle('stop', (id) => manager.stop(id));
+  handle('restart', (id) => manager.restart(id));
+  handle('command', (id, cmd) => manager.command(id, cmd));
+  handle('startAll', (scope) => manager.startAll(scope));
+  handle('stopAll', (scope) => manager.stopAll(scope));
+  handle('createShortcuts', () => createShortcuts());
+  handle('firewallStatus', () => firewallStatus());
+  handle('openFirewall', () => openFirewall());
+  // server.properties / プレイヤー
+  handle('getProperties', (id) => manager.getProperties(id));
+  handle('setProperties', (id, values) => manager.setProperties(id, values));
+  handle('getPlayers', (id) => manager.getPlayers(id));
+  handle('editPlayer', (id, list, action, value, reason) => manager.editPlayer(id, list, action, value, reason));
+  handle('setWhitelist', (id, on) => manager.setWhitelist(id, on));
+
+  // 自作プラグイン MCSMActions
+  handle('getActions', async (id) => {
+    const info = await manager.getActions(id);
+    // 入っているプラグインがアプリ同梱のものより古ければ知らせる
+    const jar = manager._actionsJar(id);
+    if (jar) {
+      try {
+        const a = fs.readFileSync(path.join(manager.dirOf(id), 'plugins', jar));
+        const b = fs.readFileSync(path.join(__dirname, 'bundled', 'MCSMActions.jar'));
+        info.outdated = !a.equals(b);
+      } catch (_) { /* */ }
+    }
+    return info;
+  });
+  handle('installActions', (id) => manager.installActionsPlugin(id, fs.readFileSync(path.join(__dirname, 'bundled', 'MCSMActions.jar'))));
+  handle('saveActions', (id, data) => manager.saveActions(id, data));
+
+  // アドオン / MOD
+  handle('addonList', (id) => manager.addons(id).list());
+  handle('addonSearch', (id, opts) => manager.addons(id).search(opts));
+  handle('addonInstall', (id, target) => manager.addons(id).install(target, (m) => send('task', m)));
+  handle('addonSetEnabled', (id, file, on) => manager.addons(id).setEnabled(file, on));
+  handle('addonRemove', (id, file) => manager.addons(id).remove(file));
+  handle('addonCheckUpdates', (id) => manager.addons(id).checkUpdates());
+  handle('addonUpdate', (id, file) => manager.addons(id).update(file, (m) => send('task', m)));
+  handle('addonAddFiles', async (id) => {
+    const r = await dialog.showOpenDialog(win, { title: 'jarファイルを選択', properties: ['openFile', 'multiSelections'], filters: [{ name: 'jar', extensions: ['jar'] }] });
+    if (r.canceled) return false;
+    await manager.addons(id).addFiles(r.filePaths);
+    return true;
+  });
+  handle('openUrl', (url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
+
+  // アイコン画像 (アプリ用 256px と、Minecraftのサーバーリスト用 64px の server-icon.png)
+  handle('setIcon', async (id) => {
+    manager._need(id);
+    const r = await dialog.showOpenDialog(win, { title: 'アイコンにする画像を選択', properties: ['openFile'], filters: [{ name: '画像', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico'] }] });
+    if (r.canceled || !r.filePaths[0]) return false;
+    let img = nativeImage.createFromPath(r.filePaths[0]);
+    if (img.isEmpty()) throw new Error('この画像は読み込めませんでした(PNGかJPGを使ってください)');
+    // 正方形に切り抜く
+    const { width, height } = img.getSize();
+    const side = Math.min(width, height);
+    img = img.crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side });
+    const dir = manager.dirOf(id);
+    fs.writeFileSync(path.join(dir, '.mcsm-icon.png'), img.resize({ width: 256, height: 256, quality: 'best' }).toPNG());
+    fs.writeFileSync(path.join(dir, 'server-icon.png'), img.resize({ width: 64, height: 64, quality: 'best' }).toPNG());
+    manager.emit('changed');
+    return true;
+  });
+  handle('clearIcon', (id) => {
+    const dir = manager.dirOf(id);
+    for (const f of ['.mcsm-icon.png', 'server-icon.png']) fs.rmSync(path.join(dir, f), { force: true });
+    manager.emit('changed');
+  });
+
+  // アプリ全体の設定
+  handle('setSettings', (patch) => manager.setSettings(patch));
+
+  handle('openFolder', (id) => shell.openPath(id ? manager.dirOf(id) : manager.baseDir));
+
+  createWindow();
+  // 設定で「アプリを開いたらサーバーを起動」がONなら、最初に開くページのサーバーを起動する
+  const st = manager.settings();
+  if (st.autoStart && (manager.cfg.servers.length || manager.cfg.proxy)) {
+    setTimeout(() => manager.startAll(st.defaultMode || undefined).catch(() => {}), 1500);
+  }
+});
+
+app.on('window-all-closed', () => { crashLog('[quit] all windows closed'); app.quit(); });

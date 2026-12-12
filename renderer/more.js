@@ -1,0 +1,374 @@
+/* 追加機能の画面 その2: フォルダ・取り込み・modpack書き出し・クラッシュ案内・Geyser・軽量化・ハブメニュー・スマホ・アプリ更新 */
+
+// ===================== フォルダ =====================
+
+function folderList() {
+  return (ui.data && ui.data.folders) || [];
+}
+function isCollapsed(name) {
+  const f = folderList().find((x) => x.name === name);
+  return !!(f && f.collapsed);
+}
+
+/** サーバーをフォルダごとに分ける */
+function groupByFolder(list) {
+  const loose = list.filter((s) => !s.folder);
+  const order = folderList().map((f) => f.name);
+  const names = [...new Set([...order, ...list.map((s) => s.folder).filter(Boolean)])].filter((n) => list.some((s) => s.folder === n));
+  return { loose, groups: names.map((n) => ({ name: n, items: list.filter((s) => s.folder === n) })) };
+}
+
+async function moveToFolder(ids, folder) {
+  try { await api.setFolder(ids, folder); await refresh(true); } catch (err) { toast(cleanError(err), true); }
+}
+
+const DRAG_TYPE = 'application/x-mcsm-server';
+function dropZone(el, folder) {
+  el.addEventListener('dragover', (ev) => {
+    if (![...ev.dataTransfer.types].includes(DRAG_TYPE)) return;
+    ev.preventDefault();
+    el.classList.add('drop-on');
+  });
+  el.addEventListener('dragleave', (ev) => { if (!el.contains(ev.relatedTarget)) el.classList.remove('drop-on'); });
+  el.addEventListener('drop', (ev) => {
+    const id = ev.dataTransfer.getData(DRAG_TYPE);
+    el.classList.remove('drop-on');
+    if (!id) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const e = findEntry(id);
+    if (e && (e.folder || '') !== (folder || '')) moveToFolder([id], folder);
+  });
+  return el;
+}
+function makeDraggable(el, e) {
+  if (e.id === PROXY_ID) return el;
+  el.setAttribute('draggable', 'true');
+  el.addEventListener('dragstart', (ev) => {
+    ev.dataTransfer.setData(DRAG_TYPE, e.id);
+    ev.dataTransfer.effectAllowed = 'move';
+    document.body.classList.add('dragging-server');
+  });
+  el.addEventListener('dragend', () => document.body.classList.remove('dragging-server'));
+  return el;
+}
+
+function folderHeader(g, { small = false } = {}) {
+  const collapsed = isCollapsed(g.name);
+  const running = g.items.filter((s) => s.status === 'running').length;
+  const head = h('div', {
+    class: `folder-head ${small ? 'small' : ''}`,
+    onclick: () => act(() => api.toggleFolder(g.name, !collapsed)),
+    oncontextmenu: (ev) => folderMenu(ev, g),
+    title: 'クリックで開く/閉じる・右クリックで名前を変える',
+  },
+  h('span', { class: `chev ${collapsed ? '' : 'open'}` }, ic('chevron', 14)),
+  ic('folder', small ? 14 : 16),
+  h('span', { class: 'fname' }, g.name),
+  h('span', { class: 'fcount' }, running ? `${running}/${g.items.length} 稼働` : `${g.items.length}`));
+  return dropZone(head, g.name);
+}
+
+function folderMenu(ev, g) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  closeContextMenu();
+  const item = (icon, label, fn) => h('div', { class: 'ctx-item', onclick: (x) => { x.stopPropagation(); closeContextMenu(); fn(); } }, ic(icon, 15), h('span', {}, label));
+  const menu = h('div', { id: 'ctx-menu' },
+    h('div', { class: 'ctx-title' }, g.name),
+    item('edit', '名前を変える', () => renameFolderDialog(g.name)),
+    item('play', 'この中を全部起動', () => g.items.forEach((s) => s.status === 'stopped' && api.start(s.id).catch((err) => toast(cleanError(err), true)))),
+    item('stop', 'この中を全部停止', () => g.items.forEach((s) => s.status !== 'stopped' && api.stop(s.id).catch(() => {}))),
+    h('div', { class: 'ctx-sep' }),
+    item('x', 'フォルダを解除 (中身は残す)', () => moveToFolder(g.items.map((s) => s.id), '')));
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(ev.clientX, window.innerWidth - r.width - 8) + 'px';
+  menu.style.top = Math.min(ev.clientY, window.innerHeight - r.height - 8) + 'px';
+}
+
+function renameFolderDialog(name) {
+  const input = h('input', { type: 'text', value: name, maxlength: 30 });
+  let close;
+  const ok = h('button', { class: 'btn primary', onclick: async () => {
+    close();
+    try { await api.renameFolder(name, input.value); await refresh(true); } catch (err) { toast(cleanError(err), true); }
+  } }, '変える');
+  close = openModal(h('div', { class: 'modal' }, h('h2', {}, ic('folder', 18), 'フォルダの名前'), input,
+    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+  input.select();
+}
+
+/** 「フォルダに入れる」ダイアログ */
+function openFolderPicker(e) {
+  const input = h('input', { type: 'text', placeholder: '新しいフォルダの名前 (例: MOD鯖, 友達用)', maxlength: 30 });
+  let close;
+  const choose = (name) => { close(); moveToFolder([e.id], name); };
+  const existing = folderList().map((f) => f.name);
+  close = openModal(h('div', { class: 'modal' },
+    h('h2', {}, ic('folder', 18), `「${nameOf(e)}」をフォルダに入れる`),
+    existing.length ? h('div', { class: 'folder-pick' }, existing.map((n) => h('button', { class: `btn ${e.folder === n ? 'primary' : ''}`, onclick: () => choose(n) }, ic('folder', 14), n))) : null,
+    h('div', { class: 'row-btns' }, input, h('button', { class: 'btn primary', onclick: () => { if (input.value.trim()) choose(input.value.trim()); } }, ic('plus', 14), '作って入れる')),
+    h('p', { class: 'hint' }, 'カードをドラッグして、フォルダの見出しに落としても入れられます。'),
+    h('div', { class: 'footer' },
+      e.folder ? h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => choose('') }, ic('x', 14), 'フォルダから出す') : null,
+      h('button', { class: 'btn ghost', onclick: () => close() }, '閉じる'))));
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && input.value.trim()) choose(input.value.trim()); });
+}
+
+// ===================== 今あるサーバーの取り込み =====================
+
+async function openImportFolder() {
+  const dir = await api.pickServerFolder();
+  if (!dir) return;
+  let info;
+  try { info = await api.analyzeFolder(dir); } catch (err) { toast(cleanError(err), true); return; }
+  const names = nameFields({ display: info.name, id: info.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) });
+  let type = info.type || 'paper';
+  const typeSel = h('select', { class: 'select', onchange: (ev) => { type = ev.target.value; } },
+    TYPE_DEFS.map((d) => h('option', { value: d.id, selected: d.id === type ? true : null }, typeInfo(d.id).label)));
+  const ver = h('input', { type: 'text', value: info.mcVersion || '', placeholder: '例: 1.20.1' });
+  const mem = memorySlider({ value: (ui.data.settings && ui.data.settings.defaultMemory) || 4096, min: 512 });
+  const mode = modeSwitch('standalone', () => {});
+  mode.set('standalone', !hasNetwork());
+  let close;
+  const ok = h('button', { class: 'btn primary', onclick: () => {
+    const v = names.validate();
+    if (!v) return;
+    if (!ver.value.trim()) { toast('Minecraftのバージョンを入れてください', true); return; }
+    close();
+    runTask(`「${v.displayName || v.id}」を取り込み中`, async () => {
+      const n = await api.importFolder({ dir, name: v.id, displayName: v.displayName, type, mcVersion: ver.value.trim(), memory: mem.value, standalone: mode.value === 'standalone' });
+      ui.selected = n;
+      ui.view = 'server';
+      ui.tab = 'console';
+      ui.page = mode.value === 'standalone' || ['vanilla', 'spigot'].includes(type) ? 'standalone' : 'hub';
+    });
+  } }, ic('download', 14), '取り込む');
+  close = openModal(h('div', { class: 'modal wide scroll' },
+    h('h2', {}, ic('download', 18), '今あるサーバーを取り込む'),
+    h('p', { class: 'hint' }, dir),
+    h('div', { class: 'pack-facts' },
+      h('div', {}, h('span', {}, '種類'), h('b', {}, info.type ? typeInfo(info.type).label : '不明')),
+      h('div', {}, h('span', {}, 'Minecraft'), h('b', {}, info.mcVersion || '不明')),
+      h('div', {}, h('span', {}, 'ワールド'), h('b', {}, info.worlds.length ? info.worlds.join(', ') : 'なし')),
+      h('div', {}, h('span', {}, info.mods ? 'MOD' : 'プラグイン'), h('b', {}, `${info.mods || info.plugins} 個`))),
+    h('div', { class: 'field-row' }, names.el),
+    h('div', { class: 'field-row' },
+      h('div', { class: 'field' }, h('label', {}, '種類', h('small', {}, '違っていたら直してください')), typeSel),
+      h('div', { class: 'field' }, h('label', {}, 'Minecraftのバージョン'), ver)),
+    h('div', { class: 'field' }, h('label', {}, '接続方法'), mode.el),
+    h('div', { class: 'field' }, h('label', {}, '最大メモリ'), mem.el),
+    h('p', { class: 'hint' }, '元のフォルダはそのまま残して、アプリのフォルダにコピーします(ログは除きます)。'),
+    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+}
+
+// ===================== クラッシュの案内 =====================
+
+function problemsBanner(e) {
+  const lp = e.lastProblems;
+  if (!lp || e.status !== 'stopped') return null;
+  const actionBtn = (p) => {
+    const a = p.action;
+    if (!a) return null;
+    if (a.type === 'disableMod') return h('button', { class: 'btn small primary', onclick: () => act(() => api.disableMod(e.id, a.file), `${a.file} をオフにしました。もう一度起動してみてください`) }, ic('x', 13), 'このMODをオフにする');
+    if (a.type === 'searchMod') return h('button', { class: 'btn small primary', onclick: () => { ui.addonQuery = a.query; ui.tab = 'addons'; renderMain(); } }, ic('search', 13), `「${a.query}」を探す`);
+    if (a.type === 'java') return h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(e.id, { java: a.version, dismissProblems: true }), `Java ${a.version} にしました。もう一度起動してください`) }, ic('coffee', 13), `Java ${a.version} にする`);
+    if (a.type === 'memory' || a.type === 'port') return h('button', { class: 'btn small', onclick: () => { ui.tab = 'settings'; renderMain(); } }, ic('settings', 13), '設定を開く');
+    if (a.type === 'eula') return h('button', { class: 'btn small primary', onclick: () => act(() => api.start(e.id)) }, ic('play', 13), '起動する');
+    return null;
+  };
+  return h('div', { class: 'banner problems' },
+    h('div', { class: 'pb-head' }, ic('alert', 16), h('b', {}, lp.crashed ? 'サーバーが落ちました' : 'サーバーが起動できませんでした'),
+      h('button', { class: 'btn ghost small', style: 'margin-left:auto', onclick: () => act(() => api.updateServer(e.id, { dismissProblems: true })) }, '閉じる')),
+    lp.problems.length
+      ? lp.problems.slice(0, 5).map((p) => h('div', { class: 'pb-item' },
+        h('div', { class: 'pb-title' }, p.title),
+        p.detail ? h('div', { class: 'hint' }, p.detail) : null,
+        h('div', { class: 'pb-fix' }, '→ ', p.fix, ' ', actionBtn(p))))
+      : h('div', { class: 'hint' }, '原因を自動で見つけられませんでした。コンソールの赤いエラー(ERROR / Exception)を確認してください。'));
+}
+
+// ===================== アドオンの一括操作 =====================
+
+function addonBulkBar(e) {
+  const isMod = MOD_TYPES.includes(e.type);
+  return h('div', { class: 'bulk-bar' },
+    h('button', { class: 'btn small', onclick: () => runTask('アドオンをまとめて更新中', async () => { await api.addonUpdateAll(e.id); }).then(() => renderMain()) }, ic('download', 13), 'すべて更新'),
+    h('button', { class: 'btn small', onclick: () => runTask(`足りない前提${isMod ? 'MOD' : 'プラグイン'}を確認中`, async () => { await api.addonFixDeps(e.id); }).then(() => renderMain()) }, ic('package', 13), `足りない前提${isMod ? 'MOD' : ''}を入れる`),
+    isMod ? h('button', { class: 'btn small', onclick: () => openExportPack(e) }, ic('share', 13), '友達用modpackを書き出す') : null);
+}
+
+// ===================== 友達用modpack =====================
+
+function openExportPack(e) {
+  const cfg = h('input', { type: 'checkbox', checked: true });
+  const client = h('input', { type: 'checkbox', checked: true });
+  const name = h('input', { type: 'text', value: `${nameOf(e)}`, maxlength: 60 });
+  const ver = h('input', { type: 'text', value: '1.0.0', maxlength: 20, style: 'max-width:140px' });
+  let close;
+  const ok = h('button', { class: 'btn primary', onclick: () => {
+    close();
+    runTask('modpackを書き出し中', async () => {
+      const r = await api.exportMrpack(e.id, { includeConfig: cfg.checked, includeClientOnly: client.checked, name: name.value.trim(), version: ver.value.trim() || '1.0.0' });
+      if (!r) throw new Error('キャンセルしました');
+    });
+  } }, ic('share', 14), '保存先を選んで書き出す');
+  close = openModal(h('div', { class: 'modal' },
+    h('h2', {}, ic('share', 18), '友達用のmodpackを書き出す'),
+    h('p', { class: 'hint' }, 'このサーバーのMODを .mrpack にまとめます。友達は Modrinth App・Prism Launcher・CurseForge(インポート) などで開くと、同じMODが入ったMinecraftがすぐ遊べます。'),
+    h('div', { class: 'field' }, h('label', {}, 'modpackの名前'), name),
+    h('div', { class: 'field' }, h('label', {}, 'バージョン'), ver),
+    h('label', { class: 'check' }, cfg, ' 設定ファイル (config など) も入れる'),
+    h('label', { class: 'check' }, client, ' よけてあるクライアント専用MOD (mods-client-only) も入れる'),
+    h('p', { class: 'hint' }, 'Modrinthにあるものはダウンロード先だけを書くので、ファイルは小さくなります。Modrinthにないものはファイルごと入れます。'),
+    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+}
+
+// ===================== 設定タブの追加カード =====================
+
+function renderGeyserCard(e) {
+  const isProxy = e.id === PROXY_ID;
+  const box = h('div', { class: 'card' }, h('h3', {}, ic('phone', 16), '統合版から参加 (Geyser)'));
+  if (!isProxy && !e.standalone) {
+    box.append(h('p', { class: 'desc' }, 'ハブネットワークでは、プロキシに入れると全部のサーバーに統合版から入れます。プロキシの「設定」タブから入れてください。'));
+    return box;
+  }
+  if (!isProxy && !['paper', 'spigot', 'fabric', 'neoforge'].includes(e.type)) {
+    box.append(h('p', { class: 'desc' }, 'この種類のサーバーにはGeyserを入れられません(Paper / Spigot / Fabric / NeoForge で使えます)。'));
+    return box;
+  }
+  const status = h('div', { class: 'hint' }, '確認中…');
+  box.append(h('p', { class: 'desc' }, 'スマホ・Switch・Xbox・PS などの統合版(Bedrock)からも入れるようにします。Geyser と Floodgate(統合版の人はJava版アカウントなしで入れる)を入れます。'), status);
+  api.geyserStatus(e.id).then((s) => {
+    const addr = addressesFor(s.bedrockPort).map((a) => a.split(':')[0]);
+    status.replaceChildren(...(s.installed
+      ? [h('div', { class: 'ok-text' }, ic('check', 13), ` 入っています (${s.geyser})`),
+        h('div', {}, '統合版の「サーバー」→「サーバーを追加」で、アドレス ', ...addr.map((a) => [h('code', {}, a), ' ']), ' ポート ', h('code', {}, String(s.bedrockPort)), ' を入れてください。'),
+        h('div', {}, 'LANの外から入るには、アプリの設定で「LAN接続を許可する」をもう一度押して UDP のポートも開けてください。')]
+      : [h('button', { class: 'btn primary', onclick: () => runTask('Geyser を入れています', () => api.installGeyser(e.id)).then(() => renderMain()) }, ic('download', 14), 'Geyser と Floodgate を入れる')]));
+  }).catch((err) => status.replaceChildren(cleanError(err)));
+  return box;
+}
+
+function renderPerfCard(e) {
+  const isProxy = e.id === PROXY_ID;
+  const java = h('select', { class: 'select', style: 'max-width:160px' }, [8, 11, 16, 17, 21, 25].map((v) => h('option', { value: v, selected: e.java === v ? true : null }, `Java ${v}`)));
+  const radius = h('select', { class: 'select', style: 'max-width:200px' }, [[1000, '半径 1,000 (すぐ)'], [3000, '半径 3,000 (おすすめ)'], [5000, '半径 5,000'], [10000, '半径 10,000 (かなり時間がかかる)']].map(([v, l]) => h('option', { value: v, selected: v === 3000 ? true : null }, l)));
+  const running = e.status === 'running';
+  const canChunky = ['paper', 'spigot', ...MOD_TYPES].includes(e.type);
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('zap', 16), '軽くする・Java'),
+    h('div', { class: 'prop' },
+      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'おすすめのJava引数 (Aikar\'s flags)'), h('div', { class: 'prop-desc' }, 'ラグの原因になるメモリ掃除(GC)を短くする、定番の設定です。「追加のJava引数」に入れます。')),
+      h('div', { class: 'prop-control' }, h('button', { class: 'btn small', onclick: async () => {
+        const flags = await api.aikarFlags();
+        await act(() => api.updateServer(e.id, { javaArgs: flags, ...(isProxy ? {} : { minMemory: e.memory }) }), 'Aikar\'s flags を入れました(最小メモリも最大と同じにしました)。次の起動から反映されます');
+      } }, ic('zap', 13), '入れる'))),
+    !isProxy ? h('div', { class: 'prop' },
+      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'Javaのバージョン'), h('div', { class: 'prop-desc' }, 'ふつうは自動で決まります。MODやプラグインが新しいJavaを必要とするときに変えます。')),
+      h('div', { class: 'prop-control row-btns' }, java, h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(e.id, { java: Number(java.value) }), `Java ${java.value} にしました。次の起動から使います(初回はダウンロードします)`) }, '保存'))) : null,
+    canChunky ? h('div', { class: 'prop' },
+      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'ワールドの事前生成 (Chunky)'), h('div', { class: 'prop-desc' }, running
+        ? 'スポーン地点の周りを先に作っておくと、走り回ったときのラグが減ります。生成中はサーバーが重くなるので、人がいないときに。'
+        : 'Chunky を入れて、サーバーを起動してから生成を始められます。')),
+      h('div', { class: 'prop-control row-btns' },
+        h('button', { class: 'btn small', onclick: () => runTask('Chunky を入れています', async () => { const r = await api.installChunky(e.id); if (r && !r.already && running) toast('Chunky を入れました。反映するにはサーバーを再起動してください'); }) }, ic('download', 13), 'Chunkyを入れる'),
+        running ? [radius,
+          h('button', { class: 'btn small primary', onclick: () => act(async () => { await api.command(e.id, `chunky radius ${radius.value}`); await api.command(e.id, 'chunky start'); }, '生成を始めました。進み具合はコンソールに出ます') }, ic('play', 13), '生成を始める'),
+          h('button', { class: 'btn small ghost', onclick: () => act(() => api.command(e.id, 'chunky pause'), '一時停止しました') }, '一時停止')] : null)) : null);
+}
+
+// ===================== ハブのメニュー自動作成 (NPC・アクションタブ) =====================
+
+function hubMenuCard(e) {
+  if (!e.isHub) return null;
+  const box = h('div', { class: 'card hubmenu-card' }, h('h3', {}, ic('grid', 16), 'サーバー選択メニューを自動で作る'));
+  const cmd = h('input', { type: 'text', value: (ui.data.hubMenu && ui.data.hubMenu.command) || 'servers', style: 'max-width:160px' });
+  const withItem = h('input', { type: 'checkbox', checked: !ui.data.hubMenu || ui.data.hubMenu.withItem !== false ? true : null });
+  box.append(
+    h('p', { class: 'desc' }, 'ハブにつながっているサーバーを並べたGUIメニューを作ります。押すとそのサーバーに移動します。サーバーが動いているかどうか(オンライン/オフライン)も自動で表示が変わります。'),
+    h('div', { class: 'row-btns' }, h('span', {}, '開くコマンド /'), cmd,
+      h('label', { class: 'check' }, withItem, ' 入ったときにコンパスを渡す(右クリックで開く)')),
+    h('div', { class: 'row-btns', style: 'margin-top:10px' },
+      h('button', { class: 'btn primary', onclick: async () => {
+        await act(() => api.createHubMenu({ command: cmd.value.replace(/^\//, '').trim() || 'servers', withItem: withItem.checked }));
+        renderMain();
+      } }, ic('sparkles', 14), ui.data.hubMenu ? 'メニューを作り直す' : 'メニューを作る')),
+    ...(ui.data.hubMenu ? [h('p', { class: 'hint' }, `作成済み: ハブで「/${ui.data.hubMenu.command}」と打つと開きます。サーバーを追加したら「作り直す」を押してください。`)] : []));
+  return box;
+}
+
+// ===================== アプリの設定: スマホ =====================
+
+function renderWebCard() {
+  const box = h('div', { class: 'card' }, h('h3', {}, ic('phone', 16), 'スマホから操作'));
+  const body = h('div', {}, h('div', { class: 'hint' }, '確認中…'));
+  box.append(h('p', { class: 'desc' }, '同じWi-Fiのスマホやタブレットのブラウザから、サーバーの起動・停止・コンソールを操作できます。合言葉つきのURLを知っている人だけが開けます。'), body);
+  const draw = (st) => {
+    const port = h('input', { type: 'number', min: 1024, max: 65535, value: st.port, style: 'max-width:120px' });
+    const urls = (ui.info && ui.info.addresses ? ui.info.addresses : []).map((a) => `http://${a}:${st.port}/?t=${st.token}`);
+    body.replaceChildren(
+      h('div', { class: 'prop' },
+        h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'スマホから操作できるようにする'), h('div', { class: 'prop-desc' }, st.running ? `動いています (ポート ${st.port})` : st.error ? `動いていません: ${st.error}` : 'オフ')),
+        h('div', { class: 'prop-control' }, switchEl(st.enabled, async (on) => { try { draw(await api.setWeb({ enabled: on, port: Number(port.value) })); if (on) toast('オンにしました。初めてなら「LAN接続を許可する」も押してください'); } catch (err) { toast(cleanError(err), true); } }))),
+      h('div', { class: 'row-btns' }, h('span', {}, 'ポート'), port,
+        h('button', { class: 'btn small', onclick: async () => { try { draw(await api.setWeb({ port: Number(port.value) })); toast('保存しました'); } catch (err) { toast(cleanError(err), true); } } }, '保存'),
+        h('button', { class: 'btn small ghost', onclick: async () => { draw(await api.resetWebToken()); toast('合言葉を変えました。前のURLは使えなくなります'); } }, ic('refresh', 13), '合言葉を変える')),
+      st.enabled && st.token ? h('div', { class: 'web-urls' },
+        h('div', { class: 'hint' }, 'スマホのブラウザでこのURLを開いてください(ホーム画面に追加すると便利です)。'),
+        urls.map((u) => h('div', { class: 'row-btns' }, h('code', { class: 'url' }, u),
+          h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー')))) : null);
+  };
+  api.webStatus().then(draw).catch((err) => body.replaceChildren(cleanError(err)));
+  return box;
+}
+
+// ===================== アプリの更新 =====================
+
+async function checkAppUpdate() {
+  let u = null;
+  try { u = await api.appUpdateInfo(); } catch { /* */ }
+  ui.appUpdate = u;
+  let chip = $('#update-chip');
+  if (!u) { if (chip) chip.remove(); return; }
+  if (!chip) {
+    chip = h('div', { id: 'update-chip' });
+    $('#sidebar').insertBefore(chip, $('.sidebar-footer'));
+  }
+  chip.replaceChildren(ic('download', 15), h('div', { class: 'tc-text' }, h('div', { class: 'tc-title' }, `新しいバージョン v${u.version}`), h('div', { class: 'tc-sub' }, '押すと再起動して更新します')));
+  chip.onclick = async () => {
+    const running = ui.data.servers.filter((s) => s.status !== 'stopped').length + (ui.data.proxy && ui.data.proxy.status !== 'stopped' ? 1 : 0);
+    const ok = await confirmBox({ title: `v${u.version} に更新しますか？`, icon: 'download', okLabel: '再起動して更新',
+      body: h('p', { class: 'hint' }, `${running ? `動いているサーバー(${running}個)は保存して止めます。` : ''}アプリを閉じて、新しいバージョンで自動で開き直します。`) });
+    if (ok) act(() => api.applyAppUpdate());
+  };
+}
+setTimeout(checkAppUpdate, 2500);
+try { api.on('app-update', () => checkAppUpdate()); } catch { /* */ }
+
+function renderAppUpdateCard() {
+  const st = (ui.data && ui.data.settings) || {};
+  const out = h('div', { class: 'hint' });
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('download', 16), 'アプリの更新'),
+    h('p', { class: 'desc' }, `今のバージョン: v${(ui.info && ui.info.version) || '?'}。新しい版は GitHub (ykengo1020-bit/mc-server-manager) で公開されます。`),
+    h('div', { class: 'prop' },
+      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, '自動で新しい版を確認する'), h('div', { class: 'prop-desc' }, '起動したときと6時間ごとに確認して、あればダウンロードしておきます。入れ替えは左下のボタンを押したときだけです。')),
+      h('div', { class: 'prop-control' }, switchEl(st.autoUpdate !== false, (on) => act(() => api.setSettings({ autoUpdate: on }), '保存しました')))),
+    h('div', { class: 'row-btns' }, h('button', { class: 'btn', onclick: async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      out.replaceChildren(h('span', { class: 'spinner sm' }), ' 確認中…');
+      try {
+        const r = await api.checkGithubUpdate();
+        out.textContent = r.status === 'ready' ? `v${r.version} をダウンロードしました。左下の「新しいバージョン」を押すと更新します。`
+          : r.status === 'none' ? 'まだ公開されている版がありません' : r.status === 'dev' ? '開発版なので確認しません' : '最新です';
+        checkAppUpdate();
+      } catch (err) { out.textContent = cleanError(err); }
+      b.disabled = false;
+    } }, ic('refresh', 14), '今すぐ確認'),
+      h('button', { class: 'btn ghost', onclick: () => api.openUrl('https://github.com/ykengo1020-bit/mc-server-manager/releases') }, ic('globe', 14), '公開ページ')),
+    out);
+}
+setInterval(checkAppUpdate, 60 * 1000);

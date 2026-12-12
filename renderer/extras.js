@@ -1,0 +1,355 @@
+/* 追加機能の画面: 動作状況・ファイル・バックアップ・スケジュール・アップデート・複製・Discord・playit */
+
+const fmtSize = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B');
+const fmtDate = (t) => new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+function fmtUptime(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return `${m}分`;
+  const hrs = Math.floor(m / 60);
+  return hrs < 24 ? `${hrs}時間${m % 60}分` : `${Math.floor(hrs / 24)}日${hrs % 24}時間`;
+}
+
+/** はい/いいえの確認 */
+function confirmBox({ title, body, okLabel = 'OK', danger = false, icon = 'alert' }) {
+  return new Promise((resolve) => {
+    let close;
+    const ok = h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => { close(); resolve(true); } }, okLabel);
+    close = openModal(h('div', { class: 'modal' }, h('h2', {}, ic(icon, 18), title), ...[].concat(body || []),
+      h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => { close(); resolve(false); } }, 'キャンセル'), ok)));
+  });
+}
+
+// ===================== 動作状況 =====================
+
+function sparkline(points, { max, color, height = 90, unit = '' }) {
+  const w = 600;
+  if (!points.length) return h('div', { class: 'spark-empty' }, 'データを集めています…');
+  const top = max || Math.max(1, ...points) * 1.15;
+  const step = points.length > 1 ? w / (points.length - 1) : w;
+  const xy = points.map((v, i) => [i * step, height - (Math.min(v, top) / top) * (height - 6) - 3]);
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const area = `${line} L${xy[xy.length - 1][0].toFixed(1)},${height} L0,${height} Z`;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${w} ${height}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'spark');
+  svg.innerHTML = `<path d="${area}" fill="${color}" fill-opacity=".14"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  return h('div', { class: 'spark-wrap' }, svg, h('div', { class: 'spark-max' }, `${Math.round(top)}${unit}`));
+}
+
+function renderStats(e) {
+  const box = h('div', { class: 'stats-tab' }, h('div', { class: 'empty' }, h('div', { class: 'spinner' }), '読み込み中…'));
+  const draw = async () => {
+    if (!box.isConnected && box.dataset.started) return false;
+    box.dataset.started = '1';
+    let s;
+    try { s = await api.getStats(); } catch { return true; }
+    const arr = s.stats[e.id] || [];
+    const cur = arr[arr.length - 1];
+    const players = s.players[e.id] || [];
+    const running = e.status === 'running' || e.status === 'starting';
+    const tiles = h('div', { class: 'stat-tiles' },
+      h('div', { class: 'card stat' }, h('div', { class: 'v' }, cur ? `${cur.cpu.toFixed(1)}%` : '-'), h('div', { class: 'k' }, `CPU (全${s.cores}コア中)`)),
+      h('div', { class: 'card stat' }, h('div', { class: 'v' }, cur ? `${(cur.mem / 1024).toFixed(2)} GB` : '-'), h('div', { class: 'k' }, `メモリ (上限 ${gb(e.memory)})`)),
+      h('div', { class: 'card stat' }, h('div', { class: 'v' }, running ? String(players.length) : '-'), h('div', { class: 'k' }, 'オンライン')),
+      h('div', { class: 'card stat' }, h('div', { class: 'v' }, s.uptime[e.id] ? fmtUptime(s.uptime[e.id]) : '-'), h('div', { class: 'k' }, '起動してから')));
+    const body = !running
+      ? [tiles, h('div', { class: 'empty' }, ic('activity', 22), 'サーバーが動いているときに、CPU・メモリのグラフとオンラインのプレイヤーが出ます')]
+      : [tiles,
+        h('div', { class: 'card' }, h('h3', {}, ic('cpu', 16), 'CPU'), sparkline(arr.map((p) => p.cpu), { max: Math.max(25, ...arr.map((p) => p.cpu)) * 1.1, color: '#4c9dff', unit: '%' })),
+        h('div', { class: 'card' }, h('h3', {}, ic('memory', 16), 'メモリ'), sparkline(arr.map((p) => p.mem / 1024), { max: Math.max(e.memory / 1024, ...arr.map((p) => p.mem / 1024)) * 1.05, color: '#34d399', unit: ' GB' })),
+        h('div', { class: 'card' }, h('h3', {}, ic('users', 16), `オンラインのプレイヤー (${players.length})`),
+          players.length
+            ? h('div', { class: 'online-list' }, players.map((n) => h('div', { class: 'online-p' },
+              h('img', { class: 'head', src: `https://mc-heads.net/avatar/${encodeURIComponent(n)}/32`, alt: '', onerror: (ev) => ev.target.replaceWith(h('div', { class: 'head ph' }, ic('user', 14))) }),
+              h('span', {}, n),
+              h('button', { class: 'btn ghost small', title: 'キック', onclick: () => act(() => api.command(e.id, `kick ${n}`)) }, 'キック'))))
+            : h('p', { class: 'hint' }, 'だれも入っていません'))];
+    box.replaceChildren(...body, h('p', { class: 'hint' }, 'グラフは約4秒ごとに更新されます(この画面を開いている間だけ計測します)。'));
+    return true;
+  };
+  (async () => {
+    while (await draw()) {
+      await new Promise((r) => setTimeout(r, 4000));
+      if (!box.isConnected || ui.view !== 'server' || ui.tab !== 'stats' || ui.selected !== e.id) break;
+    }
+  })();
+  return box;
+}
+
+// ===================== ファイル =====================
+
+function renderFiles(e) {
+  ui.filePath = ui.fileServer === e.id ? ui.filePath || '' : '';
+  ui.fileServer = e.id;
+  const box = h('div', { class: 'files-tab' });
+  const load = async () => {
+    let data;
+    try { data = await api.listFiles(e.id, ui.filePath); } catch (err) {
+      ui.filePath = '';
+      box.replaceChildren(h('div', { class: 'empty' }, cleanError(err)));
+      return;
+    }
+    const parts = data.path ? data.path.split('/') : [];
+    const crumbs = h('div', { class: 'crumbs' },
+      h('a', { onclick: () => { ui.filePath = ''; load(); } }, ic('folder', 14), e.id),
+      parts.map((p, i) => [h('span', {}, '/'), h('a', { onclick: () => { ui.filePath = parts.slice(0, i + 1).join('/'); load(); } }, p)]));
+    const rows = data.entries.map((f) => {
+      const rel = (data.path ? data.path + '/' : '') + f.name;
+      return h('div', { class: `f-row ${f.dir ? 'dir' : ''}`, ondblclick: () => (f.dir ? (ui.filePath = rel, load()) : f.text ? openEditor(e, rel) : api.openFileExternal(e.id, rel)) },
+        h('span', { class: 'f-ico' }, ic(f.dir ? 'folder' : f.text ? 'fileText' : 'file', 16)),
+        h('span', { class: 'f-name', onclick: () => { if (f.dir) { ui.filePath = rel; load(); } else if (f.text) openEditor(e, rel); } }, f.name),
+        h('span', { class: 'f-size' }, f.dir ? '' : fmtSize(f.size)),
+        h('span', { class: 'f-date' }, fmtDate(f.mtime)),
+        h('span', { class: 'f-act' },
+          f.text ? h('button', { class: 'btn ghost small', onclick: () => openEditor(e, rel) }, ic('edit', 13), '編集') : null,
+          h('button', { class: 'btn ghost small icon-only', title: 'ほかのアプリで開く', onclick: () => act(() => api.openFileExternal(e.id, rel)) }, ic('external', 13)),
+          h('button', { class: 'btn ghost small icon-only', title: 'ごみ箱に移す', onclick: async () => {
+            if (!(await confirmBox({ title: `「${f.name}」をごみ箱に移しますか？`, body: h('p', { class: 'hint' }, 'Windowsのごみ箱から元に戻せます。'), okLabel: 'ごみ箱に移す', danger: true, icon: 'trash' }))) return;
+            await act(() => api.trashFile(e.id, rel), 'ごみ箱に移しました');
+            load();
+          } }, ic('trash', 13))));
+    });
+    box.replaceChildren(
+      h('div', { class: 'toolbar' }, crumbs,
+        h('div', { class: 'row-btns' },
+          data.path ? h('button', { class: 'btn small', onclick: () => { ui.filePath = parts.slice(0, -1).join('/'); load(); } }, ic('arrowLeft', 14), '上へ') : null,
+          h('button', { class: 'btn small', onclick: () => newFile(e, data.path, load) }, ic('plus', 14), '新しいファイル'),
+          h('button', { class: 'btn small', onclick: () => act(() => api.openFileExternal(e.id, data.path || '.')) }, ic('folder', 14), 'エクスプローラーで開く'))),
+      h('div', { class: 'card file-list' }, rows.length ? rows : h('div', { class: 'empty' }, '空のフォルダです')),
+      h('p', { class: 'hint' }, 'テキストのファイル(.yml .json .toml .properties など)は「編集」でそのまま書き換えられます。変更はサーバーの再起動か、プラグイン・MODの再読み込みで反映されます。'));
+  };
+  load();
+  return box;
+}
+
+async function newFile(e, dir, reload) {
+  const input = h('input', { type: 'text', placeholder: '例: config.yml' });
+  let close;
+  const ok = h('button', { class: 'btn primary', onclick: async () => {
+    const n = input.value.trim();
+    if (!n || /[\\/:*?"<>|]/.test(n)) { toast('ファイル名を入れてください (\\ / : * ? " < > | は使えません)', true); return; }
+    close();
+    const rel = (dir ? dir + '/' : '') + n;
+    await act(() => api.writeFile(e.id, rel, ''));
+    reload();
+    openEditor(e, rel);
+  } }, '作る');
+  close = openModal(h('div', { class: 'modal' }, h('h2', {}, ic('plus', 18), '新しいファイル'), input,
+    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+  input.focus();
+}
+
+async function openEditor(e, rel) {
+  let data;
+  try { data = await api.readFile(e.id, rel); } catch (err) { toast(cleanError(err), true); return; }
+  const ta = h('textarea', { class: 'code-editor', spellcheck: 'false' });
+  ta.value = data.content;
+  let dirty = false;
+  ta.addEventListener('input', () => { dirty = true; status.textContent = '● 未保存'; });
+  ta.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Tab') { ev.preventDefault(); const s = ta.selectionStart; ta.setRangeText('  ', s, ta.selectionEnd, 'end'); dirty = true; }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 's') { ev.preventDefault(); save(); }
+  });
+  const status = h('span', { class: 'hint', style: 'margin-right:auto' }, 'Ctrl+S で保存');
+  const save = async () => {
+    try { await api.writeFile(e.id, rel, ta.value); dirty = false; status.textContent = '✔ 保存しました'; } catch (err) { toast(cleanError(err), true); }
+  };
+  let close;
+  const tryClose = async () => {
+    if (dirty && !(await confirmBox({ title: '保存していない変更があります', body: h('p', { class: 'hint' }, '保存せずに閉じますか？'), okLabel: '保存せずに閉じる', danger: true }))) return;
+    close();
+  };
+  close = openModal(h('div', { class: 'modal editor-modal' },
+    h('h2', {}, ic('fileText', 18), h('span', { class: 'mono' }, rel)),
+    ta,
+    h('div', { class: 'footer' }, status, h('button', { class: 'btn ghost', onclick: tryClose }, '閉じる'), h('button', { class: 'btn primary', onclick: save }, ic('check', 14), '保存'))));
+  ta.focus();
+}
+
+// ===================== バックアップ =====================
+
+function renderBackups(e) {
+  const box = h('div', { class: 'backups-tab' });
+  const load = async () => {
+    let list = [];
+    try { list = await api.listBackups(e.id); } catch (err) { toast(cleanError(err), true); }
+    const reasonLabel = { manual: '手動', auto: '自動', 'before-restore': '戻す前の保険' };
+    box.replaceChildren(
+      h('div', { class: 'card' },
+        h('h3', {}, ic('archive', 16), 'バックアップを作る'),
+        h('p', { class: 'desc' }, '動いている間でも作れます(作る間だけ自動保存を止めて、ワールドが壊れないようにします)。'),
+        h('div', { class: 'row-btns' },
+          h('button', { class: 'btn primary', onclick: () => runTask('ワールドをバックアップ中', async () => { await api.backup(e.id, 'world'); await load(); }) }, ic('archive', 14), 'ワールドをバックアップ'),
+          h('button', { class: 'btn', onclick: () => runTask('サーバー全体をバックアップ中', async () => { await api.backup(e.id, 'full'); await load(); }) }, ic('package', 14), 'サーバー全体 (MOD・設定も)'),
+          h('button', { class: 'btn ghost', onclick: () => act(() => api.openBackupFolder(e.id)) }, ic('folder', 14), '保存先を開く')),
+        h('p', { class: 'hint' }, `新しいものから ${(ui.data.settings && ui.data.settings.backupKeep) || 10} 個まで残します(アプリの設定で変えられます)。決まった時間に自動で作るには「スケジュール」タブを使ってください。`)),
+      h('div', { class: 'card' },
+        h('h3', {}, ic('history', 16), `バックアップ一覧 (${list.length})`),
+        list.length ? list.map((b) => h('div', { class: 'b-row' },
+          h('span', { class: `badge ${b.kind === 'full' ? 'hub' : ''}` }, b.kind === 'full' ? '全体' : 'ワールド'),
+          h('div', { class: 'b-text' }, h('div', {}, fmtDate(b.time)), h('div', { class: 'hint' }, `${reasonLabel[b.reason] || b.reason} · ${fmtSize(b.size)}`)),
+          h('button', { class: 'btn small', onclick: async () => {
+            const ok = await confirmBox({ title: 'このバックアップに戻しますか？', icon: 'history', okLabel: '戻す',
+              body: [h('p', {}, `${fmtDate(b.time)} の${b.kind === 'full' ? 'サーバー全体' : 'ワールド'}に戻します。`),
+                h('p', { class: 'hint' }, '動いていたら止めます。今の状態も「戻す前の保険」として自動でバックアップするので、やり直せます。')] });
+            if (ok) runTask('バックアップから戻しています', async () => { await api.restoreBackup(e.id, b.file); await load(); });
+          } }, ic('history', 13), '戻す'),
+          h('button', { class: 'btn ghost small icon-only', title: '削除', onclick: async () => {
+            if (await confirmBox({ title: 'このバックアップを削除しますか？', body: h('p', { class: 'hint' }, `${fmtDate(b.time)} (${fmtSize(b.size)})。元に戻せません。`), okLabel: '削除', danger: true, icon: 'trash' })) {
+              await act(() => api.deleteBackup(e.id, b.file), '削除しました');
+              load();
+            }
+          } }, ic('trash', 13))))
+          : h('div', { class: 'empty' }, 'まだバックアップはありません')));
+  };
+  load();
+  return box;
+}
+
+// ===================== スケジュール =====================
+
+const SCHED_ACTIONS = [['restart', '再起動', 'restart'], ['backup', 'バックアップ', 'archive'], ['command', 'コマンド', 'terminal'], ['start', '起動', 'play'], ['stop', '停止', 'stop']];
+const DAY_NAMES = ['日', '月', '火', '水', '木', '金', '土'];
+
+function renderSchedules(e) {
+  const list = JSON.parse(JSON.stringify(e.schedules || []));
+  const box = h('div', { class: 'sched-tab' });
+  const save = async () => {
+    try { await api.setSchedules(e.id, list); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
+  };
+  const rowEl = (s, i) => {
+    const time = h('input', { type: 'time', value: s.time, oninput: (ev) => { s.time = ev.target.value; } });
+    const action = h('select', { class: 'select', onchange: (ev) => { s.action = ev.target.value; draw(); } }, SCHED_ACTIONS.map(([v, l]) => h('option', { value: v, selected: s.action === v ? true : null }, l)));
+    const days = h('div', { class: 'days' }, DAY_NAMES.map((d, di) => h('button', {
+      type: 'button', class: `day ${(s.days || []).includes(di) ? 'on' : ''}`,
+      onclick: (ev) => { s.days = (s.days || []).includes(di) ? s.days.filter((x) => x !== di) : [...(s.days || []), di]; ev.currentTarget.classList.toggle('on'); hint.textContent = s.days.length ? '' : '毎日'; },
+    }, d)));
+    const hint = h('span', { class: 'hint' }, (s.days || []).length ? '' : '毎日');
+    return h('div', { class: `card s-row ${s.enabled === false ? 'off' : ''}` },
+      h('div', { class: 's-main' },
+        switchEl(s.enabled !== false, (on) => { s.enabled = on; }),
+        action, time, days, hint,
+        h('button', { class: 'btn ghost small icon-only', title: '削除', onclick: () => { list.splice(i, 1); draw(); } }, ic('trash', 14))),
+      s.action === 'command' ? h('input', { type: 'text', class: 's-cmd', placeholder: '例: say みんなおはよう！ (/ はいりません)', value: s.command || '', oninput: (ev) => { s.command = ev.target.value; } }) : null,
+      s.action === 'restart' || s.action === 'stop'
+        ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.warn !== false ? true : null, onchange: (ev) => { s.warn = ev.target.checked; } }), ' 5分前と1分前にゲーム内でお知らせする')
+        : null);
+  };
+  const draw = () => {
+    box.replaceChildren(
+      h('div', { class: 'card' },
+        h('h3', {}, ic('clock', 16), 'スケジュール'),
+        h('p', { class: 'desc' }, '決まった時間に、再起動・バックアップ・コマンドなどを自動で実行します。曜日を選ばなければ毎日です。アプリが開いている(トレイに残っている)間だけ動きます。'),
+        h('div', { class: 'row-btns' },
+          h('button', { class: 'btn', onclick: () => { list.push({ action: 'restart', time: '05:00', days: [], warn: true, enabled: true }); draw(); } }, ic('plus', 14), '毎朝の再起動を追加'),
+          h('button', { class: 'btn', onclick: () => { list.push({ action: 'backup', time: '04:30', days: [], enabled: true }); draw(); } }, ic('plus', 14), '毎日のバックアップを追加'),
+          h('button', { class: 'btn', onclick: () => { list.push({ action: 'command', time: '12:00', days: [], command: '', enabled: true }); draw(); } }, ic('plus', 14), 'コマンドを追加'))),
+      ...(list.length ? list.map(rowEl) : [h('div', { class: 'empty' }, 'まだスケジュールはありません')]),
+      h('div', { class: 'row-end' }, h('button', { class: 'btn primary', onclick: save }, ic('check', 14), '保存')));
+  };
+  draw();
+  return box;
+}
+
+// ===================== 設定タブの追加カード =====================
+
+function renderUpdateCard(e) {
+  const out = h('div', { class: 'hint' }, '');
+  const btn = h('button', { class: 'btn', onclick: async () => {
+    btn.disabled = true;
+    out.replaceChildren(h('div', { class: 'spinner sm' }), ' 確認中…');
+    const r = await api.checkUpdate(e.id).catch((err) => ({ error: cleanError(err) }));
+    btn.disabled = false;
+    if (r.error) { out.textContent = '確認できませんでした: ' + r.error; return; }
+    out.replaceChildren(...[
+      h('div', {}, `今: ${r.current} → 最新: ${r.latest}`),
+      r.note ? h('div', {}, r.note) : null,
+      r.available
+        ? h('button', { class: 'btn primary small', style: 'margin-top:8px', onclick: () => runTask(`「${nameOf(e)}」を更新中`, () => api.applyUpdate(e.id)) }, ic('download', 13), '最新にする (動いていたら再起動します)')
+        : h('div', { class: 'ok-text' }, ic('check', 13), ' 最新です')].filter(Boolean));
+  } }, ic('refresh', 14), '更新を確認');
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('download', 16), 'アップデート'),
+    h('p', { class: 'desc' }, e.id === PROXY_ID ? 'Velocityを最新にします。' : 'Minecraftのバージョンはそのままで、サーバー本体(Paperのビルド・MODローダー)を新しくします。念のため先にバックアップを作るのがおすすめです。'),
+    h('div', { class: 'row-btns' }, btn), out);
+}
+
+function renderCloneCard(e) {
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('copy', 16), '複製 (テンプレート)'),
+    h('p', { class: 'desc' }, 'このサーバーの設定・プラグイン・MODをコピーして、新しいサーバーを作ります。ワールドもコピーするか選べます。'),
+    h('div', { class: 'row-btns' }, h('button', { class: 'btn', onclick: () => openClone(e) }, ic('copy', 14), '複製する')));
+}
+
+function openClone(e) {
+  const names = nameFields({ display: (e.displayName || e.name) + ' のコピー', id: '' });
+  const withWorld = h('input', { type: 'checkbox' });
+  let close;
+  const ok = h('button', { class: 'btn primary', onclick: () => {
+    const v = names.validate();
+    if (!v) return;
+    close();
+    runTask(`「${nameOf(e)}」を複製中`, async () => {
+      const n = await api.cloneServer(e.id, { name: v.id, displayName: v.displayName, withWorld: withWorld.checked });
+      ui.selected = n || v.id;
+      ui.view = 'server';
+      ui.tab = 'settings';
+    });
+  } }, ic('copy', 14), '複製する');
+  close = openModal(h('div', { class: 'modal wide' },
+    h('h2', {}, ic('copy', 18), `「${nameOf(e)}」を複製`),
+    h('div', { class: 'field-row' }, names.el),
+    h('label', { class: 'check' }, withWorld, ' ワールドもコピーする (しないと新しいワールドになります)'),
+    h('p', { class: 'hint' }, `接続方法は元と同じ(${e.standalone ? '単体' : 'ハブ経由'})で、ポートは空いている番号になります。`),
+    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+  names.focus();
+}
+
+function renderPublicCard(e) {
+  const addr = h('input', { type: 'text', value: e.publicAddress || '', placeholder: '例: example-name.gl.joinmc.link' });
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('globe', 16), '外から参加 (playit.gg)'),
+    h('p', { class: 'desc' }, 'ポート開放なしで、家の外の友達も入れるようにします。playit.gg(無料)の公式プログラムを使います。'),
+    h('ol', { class: 'steps' },
+      h('li', {}, '下の「playitを開く」を押す(初回は自動でダウンロード)'),
+      h('li', {}, '出てきたリンクから playit.gg にログインして、このPCを登録'),
+      h('li', {}, `playit.gg のサイトで「Add Tunnel」→「Minecraft Java」、Local Port を ${e.port} にする`),
+      h('li', {}, '表示された住所(○○.joinmc.link など)を下に貼って保存 → 友達に教える')),
+    h('div', { class: 'row-btns' },
+      h('button', { class: 'btn', onclick: () => runTask('playit.gg を準備中', () => api.openPlayit()) }, ic('external', 14), 'playitを開く'),
+      h('button', { class: 'btn ghost', onclick: () => api.openUrl('https://playit.gg/account/tunnels') }, ic('globe', 14), 'playit.ggのサイト')),
+    h('div', { class: 'field', style: 'margin-top:12px' }, h('label', {}, '外から入るときのアドレス', h('small', {}, 'メモ用。サーバーの画面に表示されます')),
+      h('div', { class: 'row-btns' }, addr, h('button', { class: 'btn primary', onclick: () => act(() => api.setPublicAddress(e.id, addr.value), '保存しました') }, ic('check', 14), '保存'))));
+}
+
+// ===================== アプリの設定の追加カード =====================
+
+function renderDiscordCard() {
+  const d = (ui.data.settings && ui.data.settings.discord) || { url: '', events: {} };
+  const url = h('input', { type: 'text', value: d.url || '', placeholder: 'https://discord.com/api/webhooks/...' });
+  const events = { ...d.events };
+  const evLabels = [['start', '起動したとき'], ['stop', '停止したとき'], ['crash', '落ちたとき'], ['join', 'プレイヤーが入ったとき'], ['leave', 'プレイヤーが抜けたとき'], ['backup', 'バックアップしたとき']];
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('bell', 16), 'Discord 通知'),
+    h('p', { class: 'desc' }, 'Discordのチャンネルにお知らせを送ります。チャンネルの「設定 → 連携サービス → ウェブフック → 新しいウェブフック」で「URLをコピー」して貼ってください。'),
+    h('div', { class: 'field' }, h('label', {}, 'Webhook URL'), url),
+    h('div', { class: 'ev-grid' }, evLabels.map(([k, l]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events[k] ? true : null, onchange: (ev) => { events[k] = ev.target.checked; } }), ' ' + l))),
+    h('div', { class: 'row-end' },
+      h('button', { class: 'btn ghost', onclick: () => act(() => api.testDiscord(url.value.trim()), 'テスト通知を送りました') }, ic('send', 14), 'テスト送信'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        try { await api.setSettings({ discord: { url: url.value.trim(), events } }); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
+      } }, ic('check', 14), '保存')));
+}
+
+function renderBackupSettingsCard() {
+  const keep = h('input', { type: 'number', min: 1, max: 200, value: (ui.data.settings && ui.data.settings.backupKeep) || 10, style: 'max-width:120px' });
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('archive', 16), 'バックアップ'),
+    h('p', { class: 'desc' }, 'サーバーごとに、新しいものから何個残すか。古いものから自動で消えます(「戻す前の保険」は消しません)。'),
+    h('div', { class: 'row-btns' }, keep, h('span', {}, '個まで残す'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        try { await api.setSettings({ backupKeep: Number(keep.value) }); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
+      } }, ic('check', 14), '保存')));
+}

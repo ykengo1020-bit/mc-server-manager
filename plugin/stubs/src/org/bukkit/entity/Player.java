@@ -1,0 +1,2 @@
+package org.bukkit.entity;
+public interface Player extends HumanEntity { boolean isOnline(); boolean performCommand(String c); void sendPluginMessage(org.bukkit.plugin.Plugin source, String channel, byte[] message); }

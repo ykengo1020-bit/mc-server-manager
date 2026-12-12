@@ -1,0 +1,586 @@
+// バックアップ・スケジュール・動作状況・ファイル・アップデート・複製・Discord・playit
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const os = require('os');
+const { execFile } = require('child_process');
+const providers = require('./providers');
+const { download, fetchJson } = require('./net');
+const { ensureJava } = require('./java');
+const { collect, writeZip } = require('./zipwriter');
+const { Zip } = require('./zip');
+const sd = require('./serverdata');
+const cfgFiles = require('./configfiles');
+
+const PROXY_ID = 'proxy';
+const UA = 'MCServerManager (desktop app)';
+// バックアップに入れないもの(「サーバー全体」のとき)
+const FULL_SKIP = /^(libraries|versions|cache|logs|crash-reports|\.fabric|bundler|debug)(\/|$)|(^|\/)session\.lock$|\.(part|tmp)$/i;
+// ファイル管理で中身を開けるもの
+const TEXT_EXT = /\.(txt|json|json5|jsonc|ya?ml|toml|properties|cfg|conf|ini|log|md|mcmeta|sk|js|ts|zs|snbt|csv|xml|html|css|sh|bat|cmd|ps1|lang)$/i;
+const pad2 = (n) => String(n).padStart(2, '0');
+const stamp = (d = new Date()) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
+const DAY = ['日', '月', '火', '水', '木', '金', '土'];
+
+class Extras {
+  constructor(manager) {
+    this.m = manager;
+    this.players = new Map(); // id -> Set(名前)
+    this.stats = new Map(); // id -> [{t, cpu, mem}]
+    this.lastCpu = new Map(); // pid -> {cpuSec, t}
+    this.statsWanted = 0;
+    this.backingUp = new Set();
+    this.discordQueue = [];
+    this.discordBusy = false;
+    this.schedRan = new Set();
+
+    manager.on('log', (id, line) => this._onLog(id, line));
+    manager.on('status', (id, st) => this._onStatus(id, st));
+    manager.on('exit', (id, info) => this._onExit(id, info));
+    this.schedTimer = setInterval(() => this._tickSchedules().catch(() => {}), 20 * 1000);
+    this.statsTimer = setInterval(() => this._sampleStats().catch(() => {}), 4000);
+  }
+
+  get cfg() { return this.m.cfg; }
+  label(e) { return e.id === PROXY_ID ? 'プロキシ' : e.displayName || e.name; }
+  _need(id) {
+    const e = this.m.entry(id);
+    if (!e) throw new Error('サーバーが見つかりません');
+    return e;
+  }
+
+  // ======================= ログから分かること =======================
+
+  _onLog(id, line) {
+    if (id === PROXY_ID) return;
+    let m;
+    if ((m = /\]: ([A-Za-z0-9_.]{2,16}) joined the game/.exec(line)) || (m = /\]: ([A-Za-z0-9_.]{2,16})(?:\[[^\]]*\])? logged in with entity id/.exec(line))) {
+      const set = this.players.get(id) || new Set();
+      if (!set.has(m[1])) {
+        set.add(m[1]);
+        this.players.set(id, set);
+        this.m.emit('players', id);
+        if (/joined the game/.test(line)) this._discord('join', `➡️ **${m[1]}** が「${this.label(this._need(id))}」に入りました`);
+      }
+    } else if ((m = /\]: ([A-Za-z0-9_.]{2,16}) (left the game|lost connection)/.exec(line))) {
+      const set = this.players.get(id);
+      if (set && set.delete(m[1])) {
+        this.m.emit('players', id);
+        this._discord('leave', `⬅️ **${m[1]}** が「${this.label(this._need(id))}」から抜けました`);
+      }
+    }
+  }
+
+  _onStatus(id, st) {
+    const e = this.m.entry(id);
+    if (!e) return;
+    if (st === 'running') {
+      this._discord('start', `🟢 「${this.label(e)}」が起動しました`);
+      e._startedAt = Date.now();
+    }
+    if (st === 'stopped') {
+      this.players.delete(id);
+      this.stats.delete(id);
+      delete e._startedAt;
+    }
+  }
+
+  _onExit(id, info) {
+    const e = this.m.entry(id);
+    if (!e || (this.m.firstRunIds && this.m.firstRunIds.has(id))) return;
+    if (info.requested) this._discord('stop', `🔴 「${this.label(e)}」を停止しました`);
+    else if (info.everRunning) this._discord('crash', `⚠️ 「${this.label(e)}」が落ちました (終了コード ${info.code})`);
+  }
+
+  onlinePlayers(id) {
+    return [...(this.players.get(id) || [])];
+  }
+
+  // ======================= 動作状況 =======================
+
+  /** 画面が動作状況を見ている間だけ計測する */
+  getStats() {
+    this.statsWanted = Date.now();
+    const out = {};
+    for (const [id, arr] of this.stats) out[id] = arr;
+    const players = {};
+    for (const [id, set] of this.players) players[id] = [...set];
+    const uptime = {};
+    for (const e of [this.cfg.proxy, ...this.cfg.servers]) if (e && e._startedAt) uptime[e.id] = Date.now() - e._startedAt;
+    return { stats: out, players, uptime, cores: os.cpus().length, totalMemMB: Math.floor(os.totalmem() / 1048576) };
+  }
+
+  async _sampleStats() {
+    if (Date.now() - this.statsWanted > 15000) return;
+    const pids = new Map();
+    for (const [id, proc] of this.m.procs) if (proc && proc.pid) pids.set(proc.pid, id);
+    if (!pids.size) return;
+    const rows = await this._readProcs([...pids.keys()]);
+    const now = Date.now();
+    const cores = os.cpus().length || 1;
+    for (const r of rows) {
+      const id = pids.get(r.pid);
+      if (!id) continue;
+      let cpu = r.cpuPct;
+      if (cpu == null && r.cpuSec != null) {
+        const prev = this.lastCpu.get(r.pid);
+        this.lastCpu.set(r.pid, { cpuSec: r.cpuSec, t: now });
+        cpu = prev ? Math.max(0, ((r.cpuSec - prev.cpuSec) / ((now - prev.t) / 1000)) * 100 / cores) : null;
+      }
+      if (cpu == null) continue;
+      const arr = this.stats.get(id) || [];
+      arr.push({ t: now, cpu: Math.round(cpu * 10) / 10, mem: Math.round(r.memMB) });
+      if (arr.length > 90) arr.splice(0, arr.length - 90);
+      this.stats.set(id, arr);
+    }
+  }
+
+  _readProcs(pids) {
+    return new Promise((resolve) => {
+      if (process.platform === 'win32') {
+        const script = `Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id),$($_.CPU),$($_.WorkingSet64)" }`;
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 8000 }, (err, out) => {
+          if (err) return resolve([]);
+          resolve(String(out).trim().split(/\r?\n/).map((l) => l.split(',')).filter((p) => p.length === 3)
+            .map(([pid, cpu, ws]) => ({ pid: Number(pid), cpuSec: Number(cpu), memMB: Number(ws) / 1048576 })));
+        });
+      } else {
+        execFile('ps', ['-o', 'pid=,%cpu=,rss=', '-p', pids.join(',')], { timeout: 5000 }, (err, out) => {
+          if (err) return resolve([]);
+          const cores = os.cpus().length || 1;
+          resolve(String(out).trim().split(/\n/).map((l) => l.trim().split(/\s+/)).filter((p) => p.length === 3)
+            .map(([pid, cpu, rss]) => ({ pid: Number(pid), cpuPct: Number(cpu) / cores, memMB: Number(rss) / 1024 })));
+        });
+      }
+    });
+  }
+
+  // ======================= バックアップ =======================
+
+  backupDir(id) {
+    return path.join(this.m.baseDir, 'backups', id);
+  }
+
+  async _worldFolders(id) {
+    const dir = this.m.dirOf(id);
+    const props = Object.fromEntries(await sd.readProperties(dir).catch(() => []));
+    const level = props['level-name'] || 'world';
+    const out = [];
+    for (const f of [level, `${level}_nether`, `${level}_the_end`]) {
+      if (fs.existsSync(path.join(dir, f))) out.push(f);
+    }
+    return out;
+  }
+
+  async listBackups(id) {
+    this._need(id);
+    const dir = this.backupDir(id);
+    let files = [];
+    try { files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.zip')); } catch { return []; }
+    const out = [];
+    for (const f of files) {
+      const st = await fsp.stat(path.join(dir, f)).catch(() => null);
+      if (!st) continue;
+      const m = /_(world|full)(?:_(auto|manual|before-restore))?\.zip$/.exec(f);
+      out.push({ file: f, size: st.size, time: st.mtimeMs, kind: m ? m[1] : 'world', reason: (m && m[2]) || 'manual' });
+    }
+    return out.sort((a, b) => b.time - a.time);
+  }
+
+  /** 動いていたら保存を止めてから(壊れないように)zipにする */
+  async backup(id, { kind = 'world', reason = 'manual', silent = false } = {}) {
+    const e = this._need(id);
+    if (id === PROXY_ID) throw new Error('プロキシはバックアップできません');
+    if (this.backingUp.has(id)) throw new Error('このサーバーはバックアップ中です');
+    this.backingUp.add(id);
+    const log = (msg) => this.m._log(id, '[manager] ' + msg);
+    const running = this.m.procs.has(id) && this.m.statusOf(id) === 'running';
+    const dir = this.m.dirOf(id);
+    try {
+      let rels;
+      if (kind === 'full') rels = (await fsp.readdir(dir)).filter((n) => !FULL_SKIP.test(n));
+      else {
+        rels = await this._worldFolders(id);
+        if (!rels.length) throw new Error('ワールドがまだありません(一度起動するとできます)');
+      }
+      if (running) {
+        this.m.command(id, 'save-off');
+        const saved = this._waitLog(id, /Saved the game|All dimensions are saved|ThreadedAnvilChunkStorage.*saved|Saving the game|save complete/i, 30000);
+        this.m.command(id, 'save-all flush');
+        await saved;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      log(`バックアップを作っています (${kind === 'full' ? 'サーバー全体' : 'ワールド'})...`);
+      const files = await collect(dir, rels, (rel) => /(^|\/)session\.lock$/.test(rel) || (kind === 'full' && FULL_SKIP.test(rel)));
+      const name = `${id}_${stamp()}_${kind}_${reason}.zip`;
+      let last = 0;
+      const r = await writeZip(path.join(this.backupDir(id), name), files, (d, t) => {
+        if (Date.now() - last > 2000) { last = Date.now(); if (!silent) this.m._task(`バックアップ中: ${d} / ${t}`); }
+      });
+      log(`バックアップを作りました: ${name} (${(r.bytes / 1048576).toFixed(1)} MB)`);
+      await this._prune(id);
+      this._discord('backup', `💾 「${this.label(e)}」をバックアップしました (${(r.bytes / 1048576).toFixed(1)} MB)`);
+      return name;
+    } finally {
+      if (running && this.m.procs.has(id)) { try { this.m.command(id, 'save-on'); } catch { /* */ } }
+      this.backingUp.delete(id);
+    }
+  }
+
+  _waitLog(id, re, timeout) {
+    return new Promise((resolve) => {
+      const on = (lid, line) => { if (lid === id && re.test(line)) done(); };
+      const timer = setTimeout(() => done(), timeout);
+      const done = () => { clearTimeout(timer); this.m.off('log', on); resolve(); };
+      this.m.on('log', on);
+    });
+  }
+
+  async _prune(id) {
+    const keep = Math.max(1, Number(this.m.settings().backupKeep) || 10);
+    const list = (await this.listBackups(id)).filter((b) => b.reason !== 'before-restore');
+    for (const b of list.slice(keep)) await fsp.rm(path.join(this.backupDir(id), b.file), { force: true });
+  }
+
+  async deleteBackup(id, file) {
+    this._need(id);
+    if (!/^[^/\\]+\.zip$/.test(file)) throw new Error('ファイル名が正しくありません');
+    await fsp.rm(path.join(this.backupDir(id), file), { force: true });
+  }
+
+  /** バックアップから戻す。今のワールドも念のためバックアップしてから入れ替える */
+  async restore(id, file) {
+    const e = this._need(id);
+    if (!/^[^/\\]+\.zip$/.test(file)) throw new Error('ファイル名が正しくありません');
+    const zipPath = path.join(this.backupDir(id), file);
+    if (!fs.existsSync(zipPath)) throw new Error('バックアップが見つかりません');
+    if (this.m.procs.has(id)) { this.m._task('サーバーを止めています...'); await this.m.stop(id); }
+    const dir = this.m.dirOf(id);
+    const zip = new Zip(zipPath);
+    try {
+      const tops = [...new Set(zip.entries.map((x) => x.name.split('/')[0]).filter(Boolean))];
+      const current = tops.filter((t) => fs.existsSync(path.join(dir, t)));
+      if (current.length) {
+        this.m._task('今の状態を念のためバックアップしています...');
+        const files = await collect(dir, current, (rel) => /(^|\/)session\.lock$/.test(rel));
+        await writeZip(path.join(this.backupDir(id), `${id}_${stamp()}_${/_full_/.test(file) ? 'full' : 'world'}_before-restore.zip`), files);
+        for (const t of current) {
+          const st = await fsp.stat(path.join(dir, t));
+          // ワールドのフォルダは丸ごと入れ替える。ファイルは上書き
+          if (st.isDirectory()) await fsp.rm(path.join(dir, t), { recursive: true, force: true });
+        }
+      }
+      this.m._task('バックアップから戻しています...');
+      let last = 0;
+      await zip.extract(dir, (n) => n, (d, t) => { if (Date.now() - last > 1500) { last = Date.now(); this.m._task(`展開: ${d} / ${t}`); } });
+    } finally {
+      zip.close();
+    }
+    this.m._log(id, `[manager] バックアップ「${file}」から戻しました`);
+    this.m._task(`✅ 「${this.label(e)}」をバックアップから戻しました`);
+  }
+
+  // ======================= スケジュール =======================
+
+  setSchedules(id, list) {
+    const e = this._need(id);
+    const clean = [];
+    for (const s of Array.isArray(list) ? list : []) {
+      if (!['restart', 'backup', 'command', 'start', 'stop'].includes(s.action)) continue;
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time || '')) throw new Error('時刻は「04:00」のように入れてください');
+      const days = (Array.isArray(s.days) ? s.days : []).map(Number).filter((d) => d >= 0 && d <= 6);
+      clean.push({
+        id: String(s.id || Math.random().toString(36).slice(2, 10)),
+        action: s.action, time: s.time, days: [...new Set(days)].sort(),
+        command: s.action === 'command' ? String(s.command || '').replace(/^\//, '').slice(0, 300) : undefined,
+        warn: s.action === 'restart' || s.action === 'stop' ? s.warn !== false : undefined,
+        enabled: s.enabled !== false,
+      });
+    }
+    e.schedules = clean;
+    this.m._save();
+  }
+
+  describeSchedule(s) {
+    const days = s.days && s.days.length && s.days.length < 7 ? s.days.map((d) => DAY[d]).join('・') : '毎日';
+    return `${days} ${s.time}`;
+  }
+
+  async _tickSchedules() {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+    const minuteOfDay = now.getHours() * 60 + now.getMinutes();
+    for (const e of this.cfg.servers) {
+      for (const s of e.schedules || []) {
+        if (!s.enabled) continue;
+        const [hh, mm] = s.time.split(':').map(Number);
+        const target = hh * 60 + mm;
+        const dayOk = (offsetMin) => {
+          if (!s.days || !s.days.length) return true;
+          const d = new Date(now.getTime() + offsetMin * 60000);
+          return s.days.includes(d.getDay());
+        };
+        // 再起動・停止の前のお知らせ (5分前・1分前)
+        if (s.warn && this.m.procs.has(e.id)) {
+          for (const before of [5, 1]) {
+            let diff = target - minuteOfDay;
+            if (diff < 0) diff += 1440;
+            const key = `${e.id}:${s.id}:warn${before}:${today}:${target}`;
+            if (diff === before && dayOk(before) && !this.schedRan.has(key)) {
+              this.schedRan.add(key);
+              const what = s.action === 'restart' ? '再起動' : '停止';
+              try { this.m.command(e.id, `say §eあと${before}分でサーバーを${what}します`); } catch { /* */ }
+            }
+          }
+        }
+        const key = `${e.id}:${s.id}:${today}:${target}`;
+        if (minuteOfDay !== target || !dayOk(0) || this.schedRan.has(key)) continue;
+        this.schedRan.add(key);
+        this._runSchedule(e, s).catch((err) => this.m._log(e.id, `[manager] スケジュール「${this.describeSchedule(s)}」に失敗: ${err.message}`));
+      }
+    }
+    if (this.schedRan.size > 2000) this.schedRan.clear();
+  }
+
+  async _runSchedule(e, s) {
+    const log = (msg) => this.m._log(e.id, `[manager] ⏰ ${msg}`);
+    const running = this.m.procs.has(e.id);
+    if (s.action === 'restart') {
+      if (!running) return;
+      log('スケジュールで再起動します');
+      try { this.m.command(e.id, 'say §cサーバーを再起動します'); } catch { /* */ }
+      await new Promise((r) => setTimeout(r, 3000));
+      await this.m.restart(e.id);
+    } else if (s.action === 'stop') {
+      if (!running) return;
+      log('スケジュールで停止します');
+      await this.m.stop(e.id);
+    } else if (s.action === 'start') {
+      if (running) return;
+      log('スケジュールで起動します');
+      await this.m.start(e.id);
+    } else if (s.action === 'backup') {
+      log('スケジュールでバックアップします');
+      await this.backup(e.id, { reason: 'auto', silent: true });
+    } else if (s.action === 'command') {
+      if (!running || !s.command) return;
+      log(`スケジュールでコマンドを実行: /${s.command}`);
+      this.m.command(e.id, s.command);
+    }
+  }
+
+  // ======================= ファイル管理 =======================
+
+  _safe(id, rel) {
+    const root = path.resolve(this.m.dirOf(id));
+    const abs = path.resolve(root, String(rel || '').replace(/^[/\\]+/, ''));
+    if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('サーバーのフォルダの外は開けません');
+    return { root, abs };
+  }
+
+  async listFiles(id, rel = '') {
+    this._need(id);
+    const { abs, root } = this._safe(id, rel);
+    const names = await fsp.readdir(abs);
+    const out = [];
+    for (const name of names) {
+      const st = await fsp.stat(path.join(abs, name)).catch(() => null);
+      if (!st) continue;
+      out.push({ name, dir: st.isDirectory(), size: st.size, mtime: st.mtimeMs, text: !st.isDirectory() && TEXT_EXT.test(name) });
+    }
+    out.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+    return { path: path.relative(root, abs).split(path.sep).join('/'), entries: out };
+  }
+
+  async readFile(id, rel) {
+    this._need(id);
+    const { abs } = this._safe(id, rel);
+    const st = await fsp.stat(abs);
+    if (st.isDirectory()) throw new Error('フォルダは開けません');
+    if (st.size > 2 * 1048576) throw new Error('2MBより大きいファイルはここでは開けません(フォルダを開いてほかのアプリで開いてください)');
+    const buf = await fsp.readFile(abs);
+    if (buf.includes(0)) throw new Error('テキストファイルではないため開けません');
+    return { content: buf.toString('utf8'), mtime: st.mtimeMs };
+  }
+
+  async writeFile(id, rel, content) {
+    this._need(id);
+    const { abs } = this._safe(id, rel);
+    if (String(content).length > 4 * 1048576) throw new Error('大きすぎます');
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    await fsp.writeFile(abs, String(content), 'utf8');
+  }
+
+  // ======================= バージョンアップ =======================
+
+  async checkUpdate(id) {
+    const e = this._need(id);
+    try {
+      if (id === PROXY_ID) {
+        const v = await providers.velocityLatest();
+        return { current: `${e.version || '?'}${e.build ? ' #' + e.build : ''}`, latest: `${v.version} #${v.build}`, available: v.version !== e.version || (e.build && v.build !== e.build) };
+      }
+      if (e.type === 'paper') {
+        const p = await providers.paperBuild(e.mcVersion);
+        return { current: `build ${e.build || '?'}`, latest: `build ${p.build}`, available: !e.build || Number(p.build) > Number(e.build) };
+      }
+      if (e.type === 'fabric') {
+        const f = await providers.fabricServer(e.mcVersion);
+        return { current: `loader ${e.loaderVersion || '?'}`, latest: `loader ${f.loader}`, available: f.loader !== e.loaderVersion };
+      }
+      if (e.type === 'forge' || e.type === 'neoforge') {
+        const inst = e.type === 'neoforge' ? await providers.neoforgeInstaller(e.mcVersion) : await providers.forgeInstaller(e.mcVersion);
+        return { current: e.loaderVersion || '?', latest: inst.loader, available: inst.loader !== e.loaderVersion && !e.modpack, note: e.modpack ? 'modpackのサーバーは、MODとの相性があるのでローダーを自動では上げません' : '' };
+      }
+      if (e.type === 'vanilla') return { current: e.mcVersion, latest: e.mcVersion, available: false, note: 'Vanillaは同じバージョンのまま更新はありません' };
+      return { current: e.mcVersion, latest: '-', available: false, note: 'Spigotはサーバーを作り直すと最新になります' };
+    } catch (err) {
+      return { error: err.message };
+    }
+  }
+
+  async applyUpdate(id) {
+    const e = this._need(id);
+    const dir = this.m.dirOf(id);
+    const wasRunning = this.m.procs.has(id);
+    if (wasRunning) { this.m._task('サーバーを止めています...'); await this.m.stop(id); }
+    const prog = (label) => this.m._progress(label);
+    if (id === PROXY_ID) {
+      const v = await providers.velocityLatest();
+      this.m._task(`Velocity ${v.version} #${v.build} をダウンロード中...`);
+      await download(v.url, path.join(dir, 'velocity.jar'), prog('Velocity'), { sha256: v.sha256 });
+      e.version = v.version;
+      e.build = v.build;
+    } else if (e.type === 'paper') {
+      const p = await providers.paperBuild(e.mcVersion);
+      this.m._task(`Paper ${e.mcVersion} build ${p.build} をダウンロード中...`);
+      await download(p.url, path.join(dir, 'server.jar'), prog('Paper'), { sha256: p.sha256 });
+      e.build = p.build;
+    } else if (e.type === 'fabric') {
+      const f = await providers.fabricServer(e.mcVersion);
+      this.m._task(`Fabric loader ${f.loader} をダウンロード中...`);
+      await download(f.url, path.join(dir, e.jar || 'fabric-server-launch.jar'), prog('Fabric'));
+      e.loaderVersion = f.loader;
+    } else if (e.type === 'forge' || e.type === 'neoforge') {
+      const isNeo = e.type === 'neoforge';
+      const inst = isNeo ? await providers.neoforgeInstaller(e.mcVersion) : await providers.forgeInstaller(e.mcVersion);
+      const installer = path.join(dir, 'installer.jar');
+      this.m._task(`${isNeo ? 'NeoForge' : 'Forge'} ${inst.loader} のインストーラーをダウンロード中...`);
+      await download(inst.url, installer, prog(isNeo ? 'NeoForge' : 'Forge'));
+      this.m._task('インストール中...(数分かかります)');
+      const javaPath = await ensureJava(e.java, this.m.runtimesDir, (msg) => this.m._task(msg));
+      await this.m._runInstaller(id, javaPath, dir);
+      e.launchArgs = await this.m._readLaunchArgs(dir);
+      for (const f of ['installer.jar', 'installer.jar.log']) await fsp.rm(path.join(dir, f), { force: true });
+      e.loaderVersion = inst.loader;
+    } else {
+      throw new Error('この種類は自動で更新できません');
+    }
+    this.m._save();
+    this.m._task(`✅ 「${this.label(e)}」を更新しました`);
+    if (wasRunning) await this.m.start(id);
+  }
+
+  // ======================= 複製 =======================
+
+  async cloneServer(id, { name, displayName, withWorld }) {
+    const src = this._need(id);
+    if (id === PROXY_ID) throw new Error('プロキシは複製できません');
+    name = String(name || '').trim().toLowerCase();
+    if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new Error('サーバー名は半角の英小文字・数字・「-」「_」で32文字までにしてください');
+    if (name === PROXY_ID || this.m.entry(name)) throw new Error(`「${name}」はすでに使われています`);
+    const srcDir = this.m.dirOf(id);
+    const destDir = this.m.dirOf(name);
+    const worlds = withWorld ? [] : await this._worldFolders(id);
+    const skip = new RegExp(`^(${['logs', 'crash-reports', ...worlds].map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(/|$)|(^|/)session\\.lock$`, 'i');
+    this.m._task(`「${this.label(src)}」をコピーしています...${withWorld ? '(ワールドも)' : ''}`);
+    await fsp.cp(srcDir, destDir, {
+      recursive: true,
+      filter: (from) => {
+        const rel = path.relative(srcDir, from).split(path.sep).join('/');
+        return !rel || !skip.test(rel);
+      },
+    });
+    const entry = JSON.parse(JSON.stringify(src));
+    for (const k of Object.keys(entry)) if (k.startsWith('_')) delete entry[k];
+    entry.id = name;
+    entry.name = name;
+    entry.displayName = String(displayName || '').trim().slice(0, 40) || undefined;
+    delete entry.isHub;
+    delete entry.schedules;
+    entry.port = this.m._nextPort(!!entry.standalone);
+    this.cfg.servers.push(entry);
+    await sd.writeProperties(destDir, { 'server-port': entry.port });
+    this.m._markProxyDirty();
+    this.m._save();
+    await this.m.writeVelocityConfig();
+    this.m._task(`✅ 「${entry.displayName || name}」を作りました (ポート ${entry.port})`);
+    return name;
+  }
+
+  // ======================= Discord =======================
+
+  _discord(event, content) {
+    const d = this.m.settings().discord || {};
+    if (!d.url || !(d.events || {})[event]) return;
+    this.discordQueue.push(content);
+    this._flushDiscord();
+  }
+
+  async _flushDiscord() {
+    if (this.discordBusy) return;
+    this.discordBusy = true;
+    try {
+      while (this.discordQueue.length) {
+        const content = this.discordQueue.shift();
+        await this.sendDiscord(content).catch(() => {});
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    } finally {
+      this.discordBusy = false;
+    }
+  }
+
+  async sendDiscord(content, url) {
+    url = url || (this.m.settings().discord || {}).url;
+    if (!/^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\//.test(url || '')) throw new Error('DiscordのWebhook URLを入れてください (https://discord.com/api/webhooks/... の形)');
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+      body: JSON.stringify({ username: 'MC Server Manager', content: String(content).slice(0, 1900) }),
+    });
+    if (!res.ok) throw new Error(`Discordに送れませんでした (HTTP ${res.status})`);
+  }
+
+  // ======================= playit.gg =======================
+
+  /** playitの公式プログラムをダウンロードして、そのウィンドウを開く */
+  async openPlayit(openPath) {
+    const dir = path.join(path.dirname(this.m.runtimesDir), 'playit');
+    let exe = null;
+    try {
+      exe = (await fsp.readdir(dir)).filter((f) => /\.exe$/i.test(f)).map((f) => path.join(dir, f))[0] || null;
+    } catch { /* まだない */ }
+    if (!exe) {
+      if (process.platform !== 'win32') throw new Error('playitの自動ダウンロードはWindowsのみ対応です。https://playit.gg/download から入れてください');
+      this.m._task('playit.gg の公式プログラムを探しています...');
+      const rel = await fetchJson('https://api.github.com/repos/playit-cloud/playit-agent/releases/latest');
+      const asset = (rel.assets || []).find((a) => /^playit-windows-x86_64(-signed)?\.exe$/i.test(a.name))
+        || (rel.assets || []).find((a) => /windows.*x86_64.*\.exe$/i.test(a.name) && !/\.msi$/i.test(a.name));
+      if (!asset) throw new Error('playitのWindows版が見つかりませんでした。https://playit.gg/download から入れてください');
+      exe = path.join(dir, asset.name);
+      this.m._task(`playit ${rel.tag_name || ''} をダウンロード中...`);
+      await download(asset.browser_download_url, exe, this.m._progress('playit'));
+    }
+    await openPath(exe);
+    return exe;
+  }
+
+  setPublicAddress(id, address) {
+    const e = this._need(id);
+    e.publicAddress = String(address || '').trim().slice(0, 120) || undefined;
+    this.m._save();
+  }
+}
+
+module.exports = { Extras };
