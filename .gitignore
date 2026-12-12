@@ -3,3 +3,5 @@ dist/
 release/
 *.log
 .DS_Store
+tools/node_modules/
+tools/package*.json

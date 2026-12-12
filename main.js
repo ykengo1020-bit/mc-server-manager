@@ -117,6 +117,15 @@ const cmpVersion = (a, b) => {
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
   return 0;
 };
+/** 前回の入れ替え結果 (%TEMP%\\mcsm-update.log) を記録に写して消す */
+function collectUpdateLog() {
+  try {
+    const f = path.join(app.getPath('temp'), 'mcsm-update.log');
+    if (!fs.existsSync(f)) return;
+    for (const line of fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean)) crashLog('[update-script] ' + line.trim());
+    fs.rmSync(f, { force: true });
+  } catch {}
+}
 function pendingUpdate() {
   try {
     const f = newAsarPath();
@@ -175,16 +184,45 @@ async function applyAppUpdate() {
   if (manager.busy) throw new Error('作業中です。終わってから更新してください');
   const res = process.resourcesPath;
   const script = path.join(app.getPath('temp'), 'mcsm-update.cmd');
-  const q = (s) => `"${s}"`;
+  const exeName = path.basename(process.execPath);
+  // アプリが完全に終わる(画面などの子プロセスも消える)まで待ってから入れ替える。
+  // まだファイルがつかまれていて失敗したときは、少し待ってやり直す。
   fs.writeFileSync(script, [
     '@echo off',
     'chcp 65001 >nul',
-    ':wait',
-    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)`,
+    `set "RES=${res}"`,
+    `set "EXE=${process.execPath}"`,
+    `set "EXENAME=${exeName}"`,
+    'set "LOG=%TEMP%\\mcsm-update.log"',
+    `echo [%date% %time%] update ${u.current} to ${u.version} >> "%LOG%"`,
+    ':waitmain',
+    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul || goto waitall0`,
     'timeout /t 1 /nobreak >nul',
-    `copy /y ${q(path.join(res, 'app.asar'))} ${q(path.join(res, 'app.asar.old'))} >nul`,
-    `move /y ${q(path.join(res, 'app.asar.new'))} ${q(path.join(res, 'app.asar'))} >nul`,
-    `start "" ${q(process.execPath)}`,
+    'goto waitmain',
+    ':waitall0',
+    'set /a n=0',
+    ':waitall',
+    'tasklist /FI "IMAGENAME eq %EXENAME%" 2>nul | find /I "%EXENAME%" >nul || goto swap0',
+    'set /a n+=1',
+    'if %n% geq 30 goto swap0',
+    'timeout /t 1 /nobreak >nul',
+    'goto waitall',
+    ':swap0',
+    'set /a t=0',
+    'copy /y "%RES%\\app.asar" "%RES%\\app.asar.old" >nul',
+    ':swap',
+    'move /y "%RES%\\app.asar.new" "%RES%\\app.asar" >nul 2>>"%LOG%" && goto ok',
+    'set /a t+=1',
+    'if %t% geq 20 goto fail',
+    'timeout /t 1 /nobreak >nul',
+    'goto swap',
+    ':ok',
+    'echo [%date% %time%] ok >> "%LOG%"',
+    'goto run',
+    ':fail',
+    'echo [%date% %time%] failed: app.asar is still in use >> "%LOG%"',
+    ':run',
+    'start "" "%EXE%"',
     '',
   ].join('\r\n'), 'utf8');
   spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
@@ -354,6 +392,7 @@ if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 app.whenReady().then(() => {
   if (!app.hasSingleInstanceLock()) return;
   crashLog(`[start] v${app.getVersion()} exe=${process.execPath}`);
+  collectUpdateLog();
   // 初回起動時だけショートカットを自動で作る
 
   manager = new Manager(

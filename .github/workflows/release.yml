@@ -7,6 +7,7 @@ on:
     types: [published]
   push:
     tags: ['v*']
+    branches: [release]
   workflow_dispatch:
 
 permissions:
@@ -28,10 +29,13 @@ jobs:
       - name: タグとバージョンの確認
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
             echo "package.json の version ($VERSION) とタグ (${GITHUB_REF_NAME}) が違います"; exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: exeのアイコンを書きかえる道具を入れる
+        run: cd tools && npm init -y >/dev/null && npm i --no-fund --no-audit resedit@2 pe-library@1
 
       - name: 配布ファイルを作る
         run: sh scripts/build-release.sh "$PWD/electron.zip"

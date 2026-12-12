@@ -18,6 +18,10 @@ npx --yes @electron/asar pack "$OUT/src-app" "$OUT/app.asar"
 unzip -q "$ELECTRON_ZIP" -d "$OUT/MC Server Manager"
 mv "$OUT/MC Server Manager/electron.exe" "$OUT/MC Server Manager/MC Server Manager.exe"
 rm -f "$OUT/MC Server Manager/resources/default_app.asar"
+# exeのアイコンとバージョン情報を書きかえる (resedit / pe-library が入っているときだけ)
+if [ -d tools/node_modules/resedit ]; then
+  node tools/seticon.mjs "$OUT/MC Server Manager/MC Server Manager.exe" renderer/assets/icon.ico "$VERSION" "MC Server Manager"
+fi
 cp "$OUT/app.asar" "$OUT/MC Server Manager/resources/app.asar"
 cp renderer/assets/icon.ico "$OUT/MC Server Manager/icon.ico"
 (cd "$OUT" && zip -qr -9 "MC-Server-Manager-v$VERSION-win-x64.zip" "MC Server Manager")
