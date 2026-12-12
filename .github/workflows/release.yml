@@ -1,0 +1,47 @@
+# v から始まるタグ (例: v0.9.1) を push すると、Windows用の配布ファイルを作ってリリースに公開する
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Electron (Windows) をダウンロード
+        run: curl -fsSL -o electron.zip https://github.com/electron/electron/releases/download/v33.4.11/electron-v33.4.11-win32-x64.zip
+
+      - name: タグとバージョンの確認
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
+            echo "package.json の version ($VERSION) とタグ (${GITHUB_REF_NAME}) が違います"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: 配布ファイルを作る
+        run: sh scripts/build-release.sh "$PWD/electron.zip"
+
+      - name: リリースに公開
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION"
+          NOTES=notes.md
+          if [ -f "docs/release-notes/$TAG.md" ]; then cp "docs/release-notes/$TAG.md" "$NOTES"; else echo "MC Server Manager $TAG" > "$NOTES"; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/*.zip release/app.asar --clobber
+          else
+            gh release create "$TAG" release/*.zip release/app.asar --title "MC Server Manager $TAG" --notes-file "$NOTES"
+          fi
