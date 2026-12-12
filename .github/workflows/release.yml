@@ -1,7 +1,10 @@
-# v から始まるタグ (例: v0.9.1) を push すると、Windows用の配布ファイルを作ってリリースに公開する
+# GitHubでリリースを公開する(または v から始まるタグを push する)と、
+# Windows用の配布ファイルを作ってそのリリースに添付する
 name: release
 
 on:
+  release:
+    types: [published]
   push:
     tags: ['v*']
   workflow_dispatch:
@@ -25,7 +28,7 @@ jobs:
       - name: タグとバージョンの確認
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
             echo "package.json の version ($VERSION) とタグ (${GITHUB_REF_NAME}) が違います"; exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
