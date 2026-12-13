@@ -132,7 +132,14 @@ class Manager extends EventEmitter {
       const url = String(d.url || '').trim();
       if (url && !/^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\//.test(url)) throw new Error('DiscordのWebhook URLは https://discord.com/api/webhooks/... の形です');
       const ev = d.events || {};
-      patch.discord = { url, events: Object.fromEntries(['start', 'stop', 'crash', 'join', 'leave', 'backup'].map((k) => [k, !!ev[k]])) };
+      const EV = ['start', 'stop', 'crash', 'join', 'leave', 'backup'];
+      const tp = d.templates || {};
+      patch.discord = {
+        url,
+        events: Object.fromEntries(EV.map((k) => [k, !!ev[k]])),
+        templates: Object.fromEntries(EV.filter((k) => typeof tp[k] === 'string' && tp[k].trim()).map((k) => [k, tp[k].replace(/\r\n?/g, '\n').slice(0, 1500)])),
+        username: String(d.username || '').trim().slice(0, 80),
+      };
     }
     if (patch.defaultProps !== undefined) {
       const clean = {};

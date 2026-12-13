@@ -632,3 +632,9 @@ label.check input[type=checkbox] { width: auto; flex: 0 0 auto; margin: 0; }
 .dg-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .dg-dots span.on { background: var(--accent, #5FD08A); width: 20px; border-radius: 4px; }
 .dg-video { width: 100%; border-radius: 12px; background: #000; display: block; }
+
+/* Discord 通知の文面 */
+.dc-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.dc-row { display: grid; grid-template-columns: 190px 1fr 120px; gap: 10px; align-items: center; }
+.dc-row .dc-tpl { width: 100%; }
+.dc-vars { font-size: 11.5px; color: var(--muted, #8a93a3); font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }

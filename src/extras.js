@@ -31,6 +31,7 @@ class Extras {
     this.statsWanted = 0;
     this.backingUp = new Set();
     this.discordQueue = [];
+    this.joinTold = new Map();
     this.discordBusy = false;
     this.schedRan = new Set();
 
@@ -42,7 +43,7 @@ class Extras {
   }
 
   get cfg() { return this.m.cfg; }
-  label(e) { return e.id === PROXY_ID ? 'プロキシ' : e.displayName || e.name; }
+  label(e) { return e.id === PROXY_ID ? (global.mcsmTr || String)('プロキシ') : e.displayName || e.name; }
   _need(id) {
     const e = this.m.entry(id);
     if (!e) throw new Error('サーバーが見つかりません');
@@ -60,13 +61,21 @@ class Extras {
         set.add(m[1]);
         this.players.set(id, set);
         this.m.emit('players', id);
-        if (/joined the game/.test(line)) this._discord('join', `➡️ **${m[1]}** が「${this.label(this._need(id))}」に入りました`);
+      }
+      // 通知は「入った」1回だけ(「logged in」の行と「joined the game」の行のどちらが来ても1回)
+      const told = this.joinTold.get(id) || new Set();
+      if (!told.has(m[1])) {
+        told.add(m[1]);
+        this.joinTold.set(id, told);
+        this._discord('join', { player: m[1], server: this.label(this._need(id)) });
       }
     } else if ((m = /\]: ([A-Za-z0-9_.]{2,16}) (left the game|lost connection)/.exec(line))) {
       const set = this.players.get(id);
+      const told = this.joinTold.get(id);
+      if (told) told.delete(m[1]);
       if (set && set.delete(m[1])) {
         this.m.emit('players', id);
-        this._discord('leave', `⬅️ **${m[1]}** が「${this.label(this._need(id))}」から抜けました`);
+        this._discord('leave', { player: m[1], server: this.label(this._need(id)) });
       }
     }
   }
@@ -75,11 +84,12 @@ class Extras {
     const e = this.m.entry(id);
     if (!e) return;
     if (st === 'running') {
-      this._discord('start', `🟢 「${this.label(e)}」が起動しました`);
+      this._discord('start', { server: this.label(e) });
       e._startedAt = Date.now();
     }
     if (st === 'stopped') {
       this.players.delete(id);
+      this.joinTold.delete(id);
       this.stats.delete(id);
       delete e._startedAt;
     }
@@ -88,8 +98,8 @@ class Extras {
   _onExit(id, info) {
     const e = this.m.entry(id);
     if (!e || (this.m.firstRunIds && this.m.firstRunIds.has(id))) return;
-    if (info.requested) this._discord('stop', `🔴 「${this.label(e)}」を停止しました`);
-    else if (info.everRunning) this._discord('crash', `⚠️ 「${this.label(e)}」が落ちました (終了コード ${info.code})`);
+    if (info.requested) this._discord('stop', { server: this.label(e) });
+    else if (info.everRunning) this._discord('crash', { server: this.label(e), code: info.code });
   }
 
   onlinePlayers(id) {
@@ -219,7 +229,7 @@ class Extras {
       });
       log(`バックアップを作りました: ${name} (${(r.bytes / 1048576).toFixed(1)} MB)`);
       await this._prune(id);
-      this._discord('backup', `💾 「${this.label(e)}」をバックアップしました (${(r.bytes / 1048576).toFixed(1)} MB)`);
+      this._discord('backup', { server: this.label(e), size: (r.bytes / 1048576).toFixed(1) + ' MB' });
       return name;
     } finally {
       if (running && this.m.procs.has(id)) { try { this.m.command(id, 'save-on'); } catch { /* */ } }
@@ -520,10 +530,38 @@ class Extras {
 
   // ======================= Discord =======================
 
-  _discord(event, content) {
+  /** 通知の文面。{player} {server} {code} {size} が置き換わる。設定で自由に変えられる */
+  static get DISCORD_TEMPLATES() {
+    return {
+      start: '🟢 「{server}」が起動しました',
+      stop: '🔴 「{server}」を停止しました',
+      crash: '⚠️ 「{server}」が落ちました (終了コード {code})',
+      join: '➡️ **{player}** が「{server}」に入りました',
+      leave: '⬅️ **{player}** が「{server}」から抜けました',
+      backup: '💾 「{server}」をバックアップしました ({size})',
+    };
+  }
+
+  static get DISCORD_TEMPLATES_EN() {
+    return {
+      start: '🟢 “{server}” started',
+      stop: '🔴 “{server}” stopped',
+      crash: '⚠️ “{server}” crashed (exit code {code})',
+      join: '➡️ **{player}** joined “{server}”',
+      leave: '⬅️ **{player}** left “{server}”',
+      backup: '💾 Backed up “{server}” ({size})',
+    };
+  }
+
+  _discord(event, vars) {
     const d = this.m.settings().discord || {};
     if (!d.url || !(d.events || {})[event]) return;
-    this.discordQueue.push(content);
+    const custom = (d.templates || {})[event];
+    // 自分で書いた文面があればそれ、なければ画面の言語に合わせた文面
+    const en = (global.mcsmLang && global.mcsmLang()) === 'en';
+    const tpl = custom || (en ? Extras.DISCORD_TEMPLATES_EN : Extras.DISCORD_TEMPLATES)[event];
+    const text = tpl.replace(/\{(\w+)\}/g, (all, k) => (k in vars ? String(vars[k]) : all));
+    this.discordQueue.push({ text, raw: true });
     this._flushDiscord();
   }
 
@@ -532,8 +570,8 @@ class Extras {
     this.discordBusy = true;
     try {
       while (this.discordQueue.length) {
-        const content = this.discordQueue.shift();
-        await this.sendDiscord(content).catch(() => {});
+        const item = this.discordQueue.shift();
+        await this.sendDiscord(item.text, null, true).catch(() => {});
         await new Promise((r) => setTimeout(r, 1200));
       }
     } finally {
@@ -541,13 +579,14 @@ class Extras {
     }
   }
 
-  async sendDiscord(content, url) {
-    url = url || (this.m.settings().discord || {}).url;
+  async sendDiscord(content, url, raw, name) {
+    const dset = this.m.settings().discord || {};
+    url = url || dset.url;
     if (!/^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\//.test(url || '')) throw new Error('DiscordのWebhook URLを入れてください (https://discord.com/api/webhooks/... の形)');
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
-      body: JSON.stringify({ username: 'MC Server Manager', content: String((global.mcsmTr || String)(content)).slice(0, 1900) }),
+      body: JSON.stringify({ username: String(name != null ? name : (dset.username || '')).trim().slice(0, 80) || 'MC Server Manager', content: String(raw ? content : (global.mcsmTr || String)(content)).slice(0, 1900) }),
     });
     if (!res.ok) throw new Error(`Discordに送れませんでした (HTTP ${res.status})`);
   }

@@ -326,21 +326,38 @@ function renderPublicCard(e) {
 
 // ===================== アプリの設定の追加カード =====================
 
+const DISCORD_DEFAULTS = {
+  ja: { start: '🟢 「{server}」が起動しました', stop: '🔴 「{server}」を停止しました', crash: '⚠️ 「{server}」が落ちました (終了コード {code})', join: '➡️ **{player}** が「{server}」に入りました', leave: '⬅️ **{player}** が「{server}」から抜けました', backup: '💾 「{server}」をバックアップしました ({size})' },
+  en: { start: '🟢 “{server}” started', stop: '🔴 “{server}” stopped', crash: '⚠️ “{server}” crashed (exit code {code})', join: '➡️ **{player}** joined “{server}”', leave: '⬅️ **{player}** left “{server}”', backup: '💾 Backed up “{server}” ({size})' },
+};
 function renderDiscordCard() {
   const d = (ui.data.settings && ui.data.settings.discord) || { url: '', events: {} };
+  const lang = (window.MCSM_I18N && MCSM_I18N.lang === 'en') ? 'en' : 'ja';
   const url = h('input', { type: 'text', value: d.url || '', placeholder: 'https://discord.com/api/webhooks/...' });
+  const username = h('input', { type: 'text', class: 'no-tr', value: d.username || '', placeholder: 'MC Server Manager', maxlength: 80 });
   const events = { ...d.events };
-  const evLabels = [['start', '起動したとき'], ['stop', '停止したとき'], ['crash', '落ちたとき'], ['join', 'プレイヤーが入ったとき'], ['leave', 'プレイヤーが抜けたとき'], ['backup', 'バックアップしたとき']];
+  const tpls = { ...(d.templates || {}) };
+  const evLabels = [['start', '起動したとき', 'server'], ['stop', '停止したとき', 'server'], ['crash', '落ちたとき', 'server, code'], ['join', 'プレイヤーが入ったとき', 'player, server'], ['leave', 'プレイヤーが抜けたとき', 'player, server'], ['backup', 'バックアップしたとき', 'server, size']];
+  const rows = evLabels.map(([k, l, vars]) => {
+    const inp = h('input', { type: 'text', class: 'no-tr dc-tpl', value: tpls[k] || '', placeholder: DISCORD_DEFAULTS[lang][k], oninput: (ev) => { tpls[k] = ev.target.value; } });
+    return h('div', { class: 'dc-row' },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events[k] ? true : null, onchange: (ev) => { events[k] = ev.target.checked; } }), ' ' + l),
+      inp,
+      h('span', { class: 'dc-vars no-tr' }, vars.split(', ').map((v) => `{${v}}`).join(' ')));
+  });
   return h('div', { class: 'card' },
     h('h3', {}, ic('bell', 16), 'Discord 通知'),
     h('p', { class: 'desc' }, 'Discordのチャンネルにお知らせを送ります。チャンネルの「設定 → 連携サービス → ウェブフック → 新しいウェブフック」で「URLをコピー」して貼ってください。'),
     h('div', {}, h('button', { class: 'btn small', onclick: openDiscordGuide }, ic('info', 14), '設定のしかたを見る')),
     h('div', { class: 'field' }, h('label', {}, 'Webhook URL'), url),
-    h('div', { class: 'ev-grid' }, evLabels.map(([k, l]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events[k] ? true : null, onchange: (ev) => { events[k] = ev.target.checked; } }), ' ' + l))),
+    h('div', { class: 'field' }, h('label', {}, '送り主の名前', h('small', {}, 'Discordに表示される名前。空欄なら MC Server Manager')), username),
+    h('div', { class: 'field' }, h('label', {}, '通知すること と 文面', h('small', {}, '文面は自由に書けます。空欄ならいつもの文面。{player} はプレイヤー名、{server} はサーバー名、{code} は終了コード、{size} は大きさに置き換わります。**太字** なども使えます')),
+      h('div', { class: 'dc-list' }, rows)),
     h('div', { class: 'row-end' },
-      h('button', { class: 'btn ghost', onclick: () => act(() => api.testDiscord(url.value.trim()), 'テスト通知を送りました') }, ic('send', 14), 'テスト送信'),
+      h('button', { class: 'btn ghost', onclick: () => { for (const r of rows) { const i = r.querySelector('.dc-tpl'); i.value = ''; } for (const k of Object.keys(tpls)) delete tpls[k]; username.value = ''; } }, ic('refresh', 14), '文面を元に戻す'),
+      h('button', { class: 'btn ghost', onclick: () => act(() => api.testDiscord(url.value.trim(), username.value.trim()), 'テスト通知を送りました') }, ic('send', 14), 'テスト送信'),
       h('button', { class: 'btn primary', onclick: async () => {
-        try { await api.setSettings({ discord: { url: url.value.trim(), events } }); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
+        try { await api.setSettings({ discord: { url: url.value.trim(), events, templates: tpls, username: username.value.trim() } }); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
       } }, ic('check', 14), '保存')));
 }
 

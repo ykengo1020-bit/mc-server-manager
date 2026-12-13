@@ -28,7 +28,7 @@ contextBridge.exposeInMainWorld('api', {
   checkUpdate: (id) => invoke('checkUpdate', id),
   applyUpdate: (id) => invoke('applyUpdate', id),
   cloneServer: (id, opts) => invoke('cloneServer', id, opts),
-  testDiscord: (url) => invoke('testDiscord', url),
+  testDiscord: (url, name) => invoke('testDiscord', url, name),
   openPlayit: () => invoke('openPlayit'),
   setPublicAddress: (id, addr) => invoke('setPublicAddress', id, addr),
   exportMrpack: (id, opts) => invoke('exportMrpack', id, opts),
