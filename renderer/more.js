@@ -349,6 +349,17 @@ async function checkAppUpdate() {
 }
 setTimeout(checkAppUpdate, 2500);
 try { api.on('app-update', () => checkAppUpdate()); } catch { /* */ }
+// 新しい版をダウンロードしている間も左下に出しておく
+try {
+  api.on('app-update-downloading', (v) => {
+    if (ui.appUpdate) return;
+    let chip = $('#update-chip');
+    if (!chip) { chip = h('div', { id: 'update-chip', class: 'loading' }); $('#sidebar').insertBefore(chip, $('.sidebar-footer')); }
+    chip.onclick = null;
+    chip.replaceChildren(h('span', { class: 'spinner sm' }), h('div', { class: 'tc-text' }, h('div', { class: 'tc-title' }, `新しいバージョン v${v}`), h('div', { class: 'tc-sub' }, 'ダウンロード中…')));
+  });
+  api.on('app-update-failed', () => checkAppUpdate());
+} catch { /* */ }
 
 function renderAppUpdateCard() {
   const st = (ui.data && ui.data.settings) || {};

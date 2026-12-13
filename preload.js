@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
-const EVENTS = ['app-update', 'players', 'logs', 'status', 'task', 'changed', 'closing'];
+const EVENTS = ['app-update', 'app-update-downloading', 'app-update-failed', 'players', 'logs', 'status', 'task', 'changed', 'closing'];
 
 contextBridge.exposeInMainWorld('api', {
   lang: ipcRenderer.sendSync('mcsm-lang'),

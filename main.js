@@ -170,6 +170,7 @@ function checkGithubUpdate(manual) {
       if (!asset) return { status: 'latest', version: app.getVersion() };
       const sha256 = /^sha256:([0-9a-f]{64})$/.exec(asset.digest || '');
       const tmp = path.join(process.resourcesPath, 'app.asar.download');
+      send('app-update-downloading', version);
       await download(asset.browser_download_url, tmp, null, sha256 ? { sha256: sha256[1] } : {});
       if (asarVersion(tmp) !== version) { fs.rmSync(tmp, { force: true }); throw new Error('ダウンロードしたファイルのバージョンが合いません'); }
       fs.renameSync(tmp, newAsarPath());
@@ -178,6 +179,7 @@ function checkGithubUpdate(manual) {
       return { status: 'ready', version, notes: rel.body || '' };
     } catch (err) {
       crashLog('[update] ' + err.message);
+      send('app-update-failed');
       if (manual) throw new Error('更新を確認できませんでした: ' + err.message);
       return { status: 'error' };
     } finally {
@@ -509,7 +511,7 @@ app.whenReady().then(() => {
   handle('checkGithubUpdate', () => checkGithubUpdate(true));
   // 起動して少ししてから・その後6時間ごとに確認
   if (manager.settings().autoUpdate !== false) {
-    setTimeout(() => checkGithubUpdate(false), 15 * 1000);
+    setTimeout(() => checkGithubUpdate(false), 3 * 1000);
     setInterval(() => { if (manager.settings().autoUpdate !== false) checkGithubUpdate(false); }, 6 * 3600 * 1000);
   }
   handle('setPort', (id, port) => manager.setPort(id, port));
