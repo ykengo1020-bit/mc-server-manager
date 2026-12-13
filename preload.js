@@ -4,6 +4,8 @@ const invoke = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
 const EVENTS = ['app-update', 'players', 'logs', 'status', 'task', 'changed', 'closing'];
 
 contextBridge.exposeInMainWorld('api', {
+  lang: ipcRenderer.sendSync('mcsm-lang'),
+  reloadWindow: () => invoke('reloadWindow'),
   state: () => invoke('state'),
   info: () => invoke('info'),
   logs: (id) => invoke('logs', id),

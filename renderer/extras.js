@@ -334,6 +334,7 @@ function renderDiscordCard() {
   return h('div', { class: 'card' },
     h('h3', {}, ic('bell', 16), 'Discord 通知'),
     h('p', { class: 'desc' }, 'Discordのチャンネルにお知らせを送ります。チャンネルの「設定 → 連携サービス → ウェブフック → 新しいウェブフック」で「URLをコピー」して貼ってください。'),
+    h('div', {}, h('button', { class: 'btn small', onclick: openDiscordGuide }, ic('info', 14), '設定のしかたを見る')),
     h('div', { class: 'field' }, h('label', {}, 'Webhook URL'), url),
     h('div', { class: 'ev-grid' }, evLabels.map(([k, l]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events[k] ? true : null, onchange: (ev) => { events[k] = ev.target.checked; } }), ' ' + l))),
     h('div', { class: 'row-end' },
@@ -352,4 +353,57 @@ function renderBackupSettingsCard() {
       h('button', { class: 'btn primary', onclick: async () => {
         try { await api.setSettings({ backupKeep: Number(keep.value) }); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
       } }, ic('check', 14), '保存')));
+}
+
+// ===================== Discord 通知の設定ガイド =====================
+// Discordの画面を簡単な絵にして、Webhook URL のとり方を順番に見せる
+const DG_STEPS = [
+  ['通知を送りたいチャンネルの歯車を押す', 'Discordで自分のサーバーを開き、通知を出したいテキストチャンネルにマウスをのせると出る「歯車(チャンネルの編集)」を押します。サーバーの管理権限が必要です。',
+    `<rect x="0" y="0" width="360" height="150" rx="12" fill="#2b2d31"/><text x="18" y="30" fill="#949ba4" font-size="12" font-weight="700">テキストチャンネル</text>
+     <rect x="12" y="44" width="336" height="34" rx="6" fill="#404249"/><text x="26" y="66" fill="#dbdee1" font-size="15"># minecraft-通知</text>
+     <circle cx="322" cy="61" r="13" fill="none" stroke="#5FD08A" stroke-width="3"/><path d="M316 61a6 6 0 1 0 12 0a6 6 0 1 0-12 0" fill="none" stroke="#dbdee1" stroke-width="2"/>
+     <text x="26" y="110" fill="#80848e" font-size="15"># 雑談</text><path d="M300 100l18-30" stroke="#5FD08A" stroke-width="3" marker-end="url(#a)"/>`],
+  ['「連携サービス」を開く', 'チャンネルの設定画面の左のメニューから「連携サービス」を選びます。',
+    `<rect x="0" y="0" width="360" height="150" rx="12" fill="#2b2d31"/><text x="18" y="28" fill="#949ba4" font-size="12" font-weight="700"># minecraft-通知</text>
+     <text x="26" y="54" fill="#b5bac1" font-size="14">概要</text><text x="26" y="80" fill="#b5bac1" font-size="14">権限</text><text x="26" y="106" fill="#b5bac1" font-size="14">招待</text>
+     <rect x="12" y="116" width="160" height="28" rx="6" fill="#404249" stroke="#5FD08A" stroke-width="2"/><text x="26" y="135" fill="#fff" font-size="14" font-weight="700">連携サービス</text>`],
+  ['「ウェブフック」→「新しいウェブフック」', '「ウェブフックを作成」(すでにあるときは「ウェブフックを確認」→「新しいウェブフック」)を押します。名前とアイコンは好きなものでOKです(例: MC Server)。',
+    `<rect x="0" y="0" width="360" height="150" rx="12" fill="#313338"/><text x="20" y="34" fill="#f2f3f5" font-size="16" font-weight="700">ウェブフック</text>
+     <text x="20" y="58" fill="#949ba4" font-size="12">チャンネルにメッセージを送るための仕組み</text>
+     <rect x="20" y="80" width="170" height="40" rx="6" fill="#5865f2" stroke="#5FD08A" stroke-width="3"/><text x="105" y="105" fill="#fff" font-size="14" font-weight="700" text-anchor="middle">新しいウェブフック</text>`],
+  ['「ウェブフックURLをコピー」を押す', 'できたウェブフックを開いて「ウェブフックURLをコピー」を押します。このURLを知っている人は誰でも投稿できるので、ほかの人には見せないでください。',
+    `<rect x="0" y="0" width="360" height="150" rx="12" fill="#313338"/><circle cx="44" cy="46" r="22" fill="#5FD08A"/><text x="44" y="52" fill="#0b1a10" font-size="16" font-weight="800" text-anchor="middle">MC</text>
+     <text x="80" y="40" fill="#949ba4" font-size="11">名前</text><rect x="80" y="46" width="250" height="26" rx="5" fill="#1e1f22"/><text x="90" y="64" fill="#dbdee1" font-size="13">MC Server</text>
+     <rect x="80" y="96" width="200" height="36" rx="6" fill="#4e5058" stroke="#5FD08A" stroke-width="3"/><text x="180" y="119" fill="#fff" font-size="13" font-weight="700" text-anchor="middle">ウェブフックURLをコピー</text>`],
+  ['このアプリに貼って保存', '下の「Webhook URL」の欄に貼り付けて、通知したいことにチェックを入れて「保存」。「テスト送信」を押して、Discordにメッセージが届けば完成です。',
+    `<rect x="0" y="0" width="360" height="150" rx="12" fill="#1b1e24"/><text x="20" y="30" fill="#9aa3b2" font-size="12">Webhook URL</text>
+     <rect x="20" y="38" width="320" height="30" rx="6" fill="#0f1115" stroke="#5FD08A" stroke-width="2"/><text x="30" y="58" fill="#dfe3ea" font-size="12">https://discord.com/api/webhooks/...</text>
+     <rect x="150" y="96" width="90" height="32" rx="8" fill="#2a2f38"/><text x="195" y="117" fill="#fff" font-size="13" text-anchor="middle">テスト送信</text>
+     <rect x="250" y="96" width="90" height="32" rx="8" fill="#3aa864"/><text x="295" y="117" fill="#fff" font-size="13" font-weight="700" text-anchor="middle">保存</text>`],
+];
+function openDiscordGuide() {
+  let i = 0, close = null;
+  const pic = h('div', { class: 'dg-pic' }), title = h('h3', {}), body = h('p', { class: 'desc' }), dots = h('div', { class: 'dg-dots' });
+  const prev = h('button', { class: 'btn ghost', onclick: () => { if (i > 0) { i--; show(); } } }, '戻る');
+  const next = h('button', { class: 'btn primary', onclick: () => { if (i < DG_STEPS.length - 1) { i++; show(); } else close(); } });
+  function show() {
+    const [t, d, svg] = DG_STEPS[i];
+    title.textContent = `${i + 1}. ${(window.MCSM_I18N && MCSM_I18N.lang === 'en') ? MCSM_I18N.tr(t) : t}`;
+    body.textContent = d;
+    pic.innerHTML = `<svg viewBox="0 0 360 150" width="100%" xmlns="http://www.w3.org/2000/svg"><defs><marker id="a" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#5FD08A"/></marker></defs>${svg}</svg>`;
+    dots.replaceChildren(...DG_STEPS.map((_, k) => h('span', { class: k === i ? 'on' : '' })));
+    prev.disabled = i === 0 ? true : null;
+    next.textContent = i === DG_STEPS.length - 1 ? '閉じる' : '次へ';
+  }
+  const lang = (window.MCSM_I18N && MCSM_I18N.lang === 'en') ? 'en' : 'ja';
+  const video = h('video', { class: 'dg-video', src: `assets/guide/discord-guide-${lang}.mp4`, controls: true, autoplay: true, playsinline: true });
+  close = openModal(h('div', { class: 'modal wide scroll' },
+    h('h2', {}, ic('bell', 18), 'Discord 通知の設定のしかた'),
+    video,
+    h('div', { class: 'hint' }, '動画の下で、1ステップずつ止めて見ることもできます。', h('span', { class: 'no-tr', style: 'float:right;opacity:.7' }, 'BGM: GT-K「Into the light」')),
+    pic, h('div', {}, title, body), dots,
+    h('div', { class: 'footer' },
+      h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => api.openUrl('https://support.discord.com/hc/articles/228383668') }, 'Discord公式の説明を見る'),
+      prev, next)));
+  show();
 }

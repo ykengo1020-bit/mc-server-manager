@@ -10,6 +10,16 @@ const { WebPanel } = require('./src/webpanel');
 const { spawn } = require('child_process');
 const { download } = require('./src/net');
 const providers = require('./src/providers');
+const i18n = require('./renderer/i18n.js');
+/** 画面の言語: 設定の lang (ja / en)。自動ならWindowsの言語が日本語かどうかで決める */
+function currentLang() {
+  const l = manager && manager.settings && manager.settings().lang;
+  if (l === 'ja' || l === 'en') return l;
+  try { return /^ja/i.test(app.getLocale()) ? 'ja' : 'en'; } catch { return 'ja'; }
+}
+const tr = (s) => (currentLang() === 'en' ? i18n.tr(s) : s);
+global.mcsmTr = tr;
+ipcMain.on('mcsm-lang', (e) => { e.returnValue = currentLang(); });
 
 let win = null;
 let manager = null;
@@ -254,15 +264,15 @@ function ensureTray() {
   tray = new Tray(nativeImage.createFromPath(iconFile).resize({ width: 16, height: 16 }));
   tray.setToolTip('MC Server Manager');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '開く', click: showWindow },
+    { label: tr('開く'), click: showWindow },
     { type: 'separator' },
-    { label: '終了 (サーバーを止めて終了)', click: () => { if (manager.busy) { showWindow(); dialog.showMessageBox(win, { type: 'info', message: '作業中です', detail: '作業が終わってから終了してください。' }); return; } quitAll(); } },
+    { label: tr('終了 (サーバーを止めて終了)'), click: () => { if (manager.busy) { showWindow(); dialog.showMessageBox(win, { type: 'info', message: tr('作業中です'), detail: tr('作業が終わってから終了してください。') }); return; } quitAll(); } },
   ]));
   tray.on('click', showWindow);
   tray.on('double-click', showWindow);
 }
 function notify(body) {
-  try { if (Notification.isSupported()) new Notification({ title: 'MC Server Manager', body }).show(); } catch { /* */ }
+  try { if (Notification.isSupported()) new Notification({ title: 'MC Server Manager', body: tr(body) }).show(); } catch { /* */ }
 }
 
 // デスクトップとスタートメニューにショートカットを作る(Windowsのみ)
@@ -450,7 +460,7 @@ app.whenReady().then(() => {
   handle('checkUpdate', (id) => extras.checkUpdate(id));
   handle('applyUpdate', (id) => busyTask(() => extras.applyUpdate(id)));
   handle('cloneServer', (id, opts) => busyTask(() => extras.cloneServer(id, opts)));
-  handle('testDiscord', (url) => extras.sendDiscord('✅ MC Server Manager からのテスト通知です', url));
+  handle('testDiscord', (url) => extras.sendDiscord(tr('✅ MC Server Manager からのテスト通知です'), url));
   handle('openPlayit', () => busyTask(() => extras.openPlayit(async (p) => { const err = await shell.openPath(p); if (err) throw new Error(err); })));
   handle('setPublicAddress', (id, addr) => extras.setPublicAddress(id, addr));
   manager.on('players', (id) => send('players', id));
@@ -461,12 +471,12 @@ app.whenReady().then(() => {
   web.apply().catch((err) => crashLog('[web] ' + err.message));
   handle('exportMrpack', async (id, opts) => {
     const e = manager.entry(id);
-    const r = await dialog.showSaveDialog(win, { title: '友達用のmodpackを保存', defaultPath: path.join(app.getPath('desktop'), `${(e && (e.displayName || e.name) || id).replace(/[\\/:*?"<>|]/g, '_')}.mrpack`), filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
+    const r = await dialog.showSaveDialog(win, { title: tr('友達用のmodpackを保存'), defaultPath: path.join(app.getPath('desktop'), `${(e && (e.displayName || e.name) || id).replace(/[\\/:*?"<>|]/g, '_')}.mrpack`), filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
     if (r.canceled || !r.filePath) return null;
     return busyTask(async () => { const out = await more.exportMrpack(id, r.filePath, opts || {}); shell.showItemInFolder(r.filePath); return out; });
   });
   handle('pickServerFolder', async () => {
-    const r = await dialog.showOpenDialog(win, { title: '取り込むサーバーのフォルダを選択', properties: ['openDirectory'] });
+    const r = await dialog.showOpenDialog(win, { title: tr('取り込むサーバーのフォルダを選択'), properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
   handle('analyzeFolder', (dir) => more.analyzeFolder(dir));
@@ -504,7 +514,7 @@ app.whenReady().then(() => {
   handle('setConnection', (id, standalone) => manager.setConnection(id, standalone));
   // modpack (zip / mrpack)
   handle('pickModpack', async () => {
-    const r = await dialog.showOpenDialog(win, { title: 'modpackのファイルを選択', properties: ['openFile'], filters: [{ name: 'modpack', extensions: ['zip', 'mrpack'] }] });
+    const r = await dialog.showOpenDialog(win, { title: tr('modpackのファイルを選択'), properties: ['openFile'], filters: [{ name: 'modpack', extensions: ['zip', 'mrpack'] }] });
     return r.canceled ? null : r.filePaths[0];
   });
   handle('analyzeModpack', (file) => manager.analyzeModpack(file));
@@ -553,7 +563,7 @@ app.whenReady().then(() => {
   handle('addonCheckUpdates', (id) => manager.addons(id).checkUpdates());
   handle('addonUpdate', (id, file) => manager.addons(id).update(file, (m) => send('task', m)));
   handle('addonAddFiles', async (id) => {
-    const r = await dialog.showOpenDialog(win, { title: 'jarファイルを選択', properties: ['openFile', 'multiSelections'], filters: [{ name: 'jar', extensions: ['jar'] }] });
+    const r = await dialog.showOpenDialog(win, { title: tr('jarファイルを選択'), properties: ['openFile', 'multiSelections'], filters: [{ name: 'jar', extensions: ['jar'] }] });
     if (r.canceled) return false;
     await manager.addons(id).addFiles(r.filePaths);
     return true;
@@ -563,7 +573,7 @@ app.whenReady().then(() => {
   // アイコン画像 (アプリ用 256px と、Minecraftのサーバーリスト用 64px の server-icon.png)
   handle('setIcon', async (id) => {
     manager._need(id);
-    const r = await dialog.showOpenDialog(win, { title: 'アイコンにする画像を選択', properties: ['openFile'], filters: [{ name: '画像', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico'] }] });
+    const r = await dialog.showOpenDialog(win, { title: tr('アイコンにする画像を選択'), properties: ['openFile'], filters: [{ name: tr('画像'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico'] }] });
     if (r.canceled || !r.filePaths[0]) return false;
     let img = nativeImage.createFromPath(r.filePaths[0]);
     if (img.isEmpty()) throw new Error('この画像は読み込めませんでした(PNGかJPGを使ってください)');
@@ -585,6 +595,7 @@ app.whenReady().then(() => {
 
   // アプリ全体の設定
   handle('setSettings', (patch) => manager.setSettings(patch));
+  handle('reloadWindow', () => { if (win && !win.isDestroyed()) win.webContents.reloadIgnoringCache(); });
 
   handle('openFolder', (id) => shell.openPath(id ? manager.dirOf(id) : manager.baseDir));
 

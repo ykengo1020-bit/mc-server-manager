@@ -252,7 +252,8 @@ class More {
   _buildMenu(opts) {
     const targets = this.cfg.servers.filter((s) => !s.standalone && !s.isHub);
     const status = (s) => this.m.statusOf(s.id);
-    const statusLine = (s) => ({ running: '&a● オンライン', starting: '&e● 起動中', stopping: '&e● 停止中' }[status(s)] || '&c● オフライン');
+    const T_ = global.mcsmTr || String;
+    const statusLine = (s) => T_({ running: '&a● オンライン', starting: '&e● 起動中', stopping: '&e● 停止中' }[status(s)] || '&c● オフライン');
     const rows = Math.max(1, Math.min(6, Math.ceil((targets.length + 2) / 9) + 1));
     const items = [];
     const slots = [];
@@ -269,13 +270,13 @@ class More {
         slot: slots[i],
         material: (opts.materials && opts.materials[s.id]) || this._menuMaterial(s),
         name: `&b&l${this.label(s)}`,
-        lore: [statusLine(s), `&7${typeLabel} ${s.mcVersion}`, MOD_TYPES.includes(s.type) ? '&6MODが必要です' : '', '&eクリックで移動'].filter(Boolean),
+        lore: [statusLine(s), `&7${typeLabel} ${s.mcVersion}`, MOD_TYPES.includes(s.type) ? T_('&6MODが必要です') : '', T_('&eクリックで移動')].filter(Boolean),
         glow: status(s) === 'running',
         commands: [`server ${s.id}`],
         mode: 'player',
       });
     });
-    return { id: MENU_ID, title: opts.title || '&8サーバーを選ぶ', command: opts.command || 'servers', rows, items, auto: true };
+    return { id: MENU_ID, title: opts.title || (global.mcsmTr || String)('&8サーバーを選ぶ'), command: opts.command || 'servers', rows, items, auto: true };
   }
 
   async hubMenuInfo() {
@@ -298,7 +299,7 @@ class More {
     data.menus.push(this._buildMenu({ command, title: title || (prev && prev.title) }));
     data.items = (data.items || []).filter((x) => x.id !== MENU_ID + '-item');
     if (withItem) {
-      data.items.push({ id: MENU_ID + '-item', material: 'COMPASS', name: '&b&lサーバーを選ぶ &7(右クリック)', lore: ['&7右クリックでサーバー一覧を開きます'], glow: true, commands: [command], mode: 'player', give: true });
+      data.items.push({ id: MENU_ID + '-item', material: 'COMPASS', name: (global.mcsmTr || String)('&b&lサーバーを選ぶ &7(右クリック)'), lore: [(global.mcsmTr || String)('&7右クリックでサーバー一覧を開きます')], glow: true, commands: [command], mode: 'player', give: true });
     }
     this.cfg.hubMenu = { command, title: title || (prev && prev.title) || '&8サーバーを選ぶ', withItem };
     this.m._save();

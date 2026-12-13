@@ -1076,6 +1076,16 @@ function renderAppSettings() {
     h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'アプリの設定'), h('p', { class: 'hint' }, `MC Server Manager v${ui.info.version}`))),
     h('div', { class: 'settings' },
       h('div', { class: 'card' },
+        h('h3', {}, ic('globe', 16), '言語 / Language'),
+        h('p', { class: 'desc' }, '画面の言語を選べます。変えるとすぐに画面を読み込み直します。'),
+        (() => {
+          const cur = (ui.data.settings && ui.data.settings.lang) || 'auto';
+          const sel = h('select', { class: 'no-tr', style: 'max-width:320px', onchange: async () => {
+            try { await api.setSettings({ lang: sel.value }); await api.reloadWindow(); } catch (err) { toast(cleanError(err), true); }
+          } }, [['auto', '自動 (Windowsの言語) / Auto'], ['ja', '日本語'], ['en', 'English']].map(([v, l]) => h('option', { value: v, selected: v === cur ? true : null }, l)));
+          return sel;
+        })()),
+      h('div', { class: 'card' },
         h('h3', {}, ic('grid', 16), '最初に開くページ'),
         h('p', { class: 'desc' }, 'アプリを開いたときに、どちらのページを表示するか選べます。左上の切り替えでいつでも行き来できます。'),
         (() => {

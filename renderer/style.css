@@ -624,3 +624,11 @@ code.url { word-break: break-all; font-size: 12px; padding: 6px 8px; flex: 1; }
 .page-head .actions { flex-wrap: wrap; justify-content: flex-end; }
 label.check input[type=checkbox] { width: auto; flex: 0 0 auto; margin: 0; }
 .row-btns > label.check { flex: 0 0 auto; }
+
+/* Discord 設定ガイド */
+.dg-pic { max-width: 560px; width: 100%; margin: 0 auto; background: #0f1115; border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.dg-pic svg { display: block; font-family: "Segoe UI", "Yu Gothic UI", sans-serif; }
+.dg-dots { display: flex; gap: 6px; justify-content: center; }
+.dg-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.dg-dots span.on { background: var(--accent, #5FD08A); width: 20px; border-radius: 4px; }
+.dg-video { width: 100%; border-radius: 12px; background: #000; display: block; }

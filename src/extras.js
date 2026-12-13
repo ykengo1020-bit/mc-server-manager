@@ -329,7 +329,7 @@ class Extras {
             if (diff === before && dayOk(before) && !this.schedRan.has(key)) {
               this.schedRan.add(key);
               const what = s.action === 'restart' ? '再起動' : '停止';
-              try { this.m.command(e.id, `say §eあと${before}分でサーバーを${what}します`); } catch { /* */ }
+              try { this.m.command(e.id, (global.mcsmTr || String)(`say §eあと${before}分でサーバーを${what}します`)); } catch { /* */ }
             }
           }
         }
@@ -348,7 +348,7 @@ class Extras {
     if (s.action === 'restart') {
       if (!running) return;
       log('スケジュールで再起動します');
-      try { this.m.command(e.id, 'say §cサーバーを再起動します'); } catch { /* */ }
+      try { this.m.command(e.id, (global.mcsmTr || String)('say §cサーバーを再起動します')); } catch { /* */ }
       await new Promise((r) => setTimeout(r, 3000));
       await this.m.restart(e.id);
     } else if (s.action === 'stop') {
@@ -547,7 +547,7 @@ class Extras {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
-      body: JSON.stringify({ username: 'MC Server Manager', content: String(content).slice(0, 1900) }),
+      body: JSON.stringify({ username: 'MC Server Manager', content: String((global.mcsmTr || String)(content)).slice(0, 1900) }),
     });
     if (!res.ok) throw new Error(`Discordに送れませんでした (HTTP ${res.status})`);
   }
