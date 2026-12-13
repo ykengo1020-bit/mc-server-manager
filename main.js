@@ -487,6 +487,7 @@ app.whenReady().then(() => {
   handle('geyserStatus', (id) => more.geyserStatus(id));
   handle('installGeyser', (id) => busyTask(() => more.installGeyser(id)));
   handle('aikarFlags', () => more.aikarFlags());
+  handle('setAikar', (id, on) => more.setAikar(id, !!on));
   handle('installChunky', (id) => busyTask(() => more.installChunky(id)));
   handle('setFolder', (ids, folder) => more.setFolder(ids, folder));
   handle('renameFolder', (a, b) => more.renameFolder(a, b));

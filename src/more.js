@@ -382,6 +382,29 @@ class More {
 
   aikarFlags() { return AIKAR; }
 
+  /** Aikar's flags を入れる / 外す。外すときは最小メモリも入れる前の値に戻す */
+  setAikar(id, on) {
+    const e = this.m.entry(id);
+    if (!e) throw new Error('サーバーが見つかりません');
+    const flags = new Set(AIKAR.split(/\s+/));
+    const rest = String(e.javaArgs || '').split(/\s+/).filter((a) => a && !flags.has(a)).join(' ');
+    const isProxy = id === PROXY_ID;
+    if (on) {
+      if (!isProxy && e.aikarPrevMin === undefined) e.aikarPrevMin = Math.min(e.minMemory || this.m.settings().defaultMinMemory || 1024, e.memory);
+      e.javaArgs = (rest + ' ' + AIKAR).trim();
+      if (!isProxy) e.minMemory = e.memory;
+    } else {
+      e.javaArgs = rest || undefined;
+      if (!isProxy) {
+        const prev = e.aikarPrevMin !== undefined ? e.aikarPrevMin : (this.m.settings().defaultMinMemory || 1024);
+        e.minMemory = Math.max(256, Math.min(prev, e.memory));
+      }
+      delete e.aikarPrevMin;
+    }
+    this.m._save();
+    return { on: !!on, minMemory: e.minMemory };
+  }
+
   async installChunky(id) {
     const e = this._need(id);
     const isPlugin = ['paper', 'spigot'].includes(e.type);

@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('api', {
   geyserStatus: (id) => invoke('geyserStatus', id),
   installGeyser: (id) => invoke('installGeyser', id),
   aikarFlags: () => invoke('aikarFlags'),
+  setAikar: (id, on) => invoke('setAikar', id, on),
   installChunky: (id) => invoke('installChunky', id),
   setFolder: (ids, folder) => invoke('setFolder', ids, folder),
   renameFolder: (a, b) => invoke('renameFolder', a, b),

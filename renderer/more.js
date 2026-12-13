@@ -257,14 +257,17 @@ function renderPerfCard(e) {
   const radius = h('select', { class: 'select', style: 'max-width:200px' }, [[1000, '半径 1,000 (すぐ)'], [3000, '半径 3,000 (おすすめ)'], [5000, '半径 5,000'], [10000, '半径 10,000 (かなり時間がかかる)']].map(([v, l]) => h('option', { value: v, selected: v === 3000 ? true : null }, l)));
   const running = e.status === 'running';
   const canChunky = ['paper', 'spigot', ...MOD_TYPES].includes(e.type);
+  const aikarOn = /using\.aikars\.flags/.test(e.javaArgs || '');
   return h('div', { class: 'card' },
     h('h3', {}, ic('zap', 16), '軽くする・Java'),
     h('div', { class: 'prop' },
-      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'おすすめのJava引数 (Aikar\'s flags)'), h('div', { class: 'prop-desc' }, 'ラグの原因になるメモリ掃除(GC)を短くする、定番の設定です。「追加のJava引数」に入れます。')),
-      h('div', { class: 'prop-control' }, h('button', { class: 'btn small', onclick: async () => {
-        const flags = await api.aikarFlags();
-        await act(() => api.updateServer(e.id, { javaArgs: flags, ...(isProxy ? {} : { minMemory: e.memory }) }), 'Aikar\'s flags を入れました(最小メモリも最大と同じにしました)。次の起動から反映されます');
-      } }, ic('zap', 13), '入れる'))),
+      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'おすすめのJava引数 (Aikar\'s flags)', aikarOn ? h('span', { class: 'pill-on' }, '入れています') : null),
+        h('div', { class: 'prop-desc' }, aikarOn
+          ? (isProxy ? 'ラグの原因になるメモリ掃除(GC)を短くする設定が入っています。' : `入っている間は、起動したときから最大メモリ(${e.memory} MB)をまるごと確保します。メモリを空けたいときは「外す」で元に戻せます。`)
+          : (isProxy ? 'ラグの原因になるメモリ掃除(GC)を短くする、定番の設定です。' : 'ラグの原因になるメモリ掃除(GC)を短くする、定番の設定です。入れると、起動したときから最大メモリをまるごと確保します(あとで外せます)。'))),
+      h('div', { class: 'prop-control' }, aikarOn
+        ? h('button', { class: 'btn small', onclick: () => act(() => api.setAikar(e.id, false), isProxy ? 'Aikar\'s flags を外しました。次の起動から反映されます' : 'Aikar\'s flags を外して、最小メモリを元に戻しました。次の起動から反映されます') }, ic('x', 13), '外す')
+        : h('button', { class: 'btn small', onclick: () => act(() => api.setAikar(e.id, true), isProxy ? 'Aikar\'s flags を入れました。次の起動から反映されます' : 'Aikar\'s flags を入れました(最小メモリも最大と同じにしました)。次の起動から反映されます') }, ic('zap', 13), '入れる'))),
     !isProxy ? h('div', { class: 'prop' },
       h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'Javaのバージョン'), h('div', { class: 'prop-desc' }, 'ふつうは自動で決まります。MODやプラグインが新しいJavaを必要とするときに変えます。')),
       h('div', { class: 'prop-control row-btns' }, java, h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(e.id, { java: Number(java.value) }), `Java ${java.value} にしました。次の起動から使います(初回はダウンロードします)`) }, '保存'))) : null,
