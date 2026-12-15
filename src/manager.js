@@ -111,6 +111,7 @@ class Manager extends EventEmitter {
     if (patch.lang !== undefined && !['auto', 'ja', 'en'].includes(patch.lang)) delete patch.lang;
     if (patch.theme !== undefined && !['auto', 'light', 'dark'].includes(patch.theme)) delete patch.theme;
     if (patch.animations !== undefined) patch.animations = !!patch.animations;
+    if (patch.onboarded !== undefined) patch.onboarded = !!patch.onboarded;
     for (const k of ['defaultMemory', 'defaultMinMemory']) {
       if (patch[k] === undefined) continue;
       const n = Math.round(Number(patch[k]));
@@ -134,13 +135,14 @@ class Manager extends EventEmitter {
       const url = String(d.url || '').trim();
       if (url && !/^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\//.test(url)) throw new Error('DiscordのWebhook URLは https://discord.com/api/webhooks/... の形です');
       const ev = d.events || {};
-      const EV = ['start', 'stop', 'crash', 'join', 'leave', 'backup'];
+      const EV = ['start', 'stop', 'crash', 'join', 'leave', 'chat', 'backup'];
       const tp = d.templates || {};
       patch.discord = {
         url,
         events: Object.fromEntries(EV.map((k) => [k, !!ev[k]])),
         templates: Object.fromEntries(EV.filter((k) => typeof tp[k] === 'string' && tp[k].trim()).map((k) => [k, tp[k].replace(/\r\n?/g, '\n').slice(0, 1500)])),
         username: String(d.username || '').trim().slice(0, 80),
+        playerAvatar: d.playerAvatar !== false,
       };
     }
     if (patch.defaultProps !== undefined) {
@@ -319,6 +321,7 @@ class Manager extends EventEmitter {
           lang: st.lang || 'auto',
           theme: st.theme || 'auto',
           animations: st.animations !== false,
+          onboarded: !!st.onboarded,
           backupKeep: st.backupKeep || 10,
           web: { enabled: !!(st.web && st.web.enabled), port: (st.web && st.web.port) || 8123, token: (st.web && st.web.token) || '' },
           discord: st.discord || { url: '', events: { start: true, stop: true, crash: true, join: true, leave: true, backup: false } },
@@ -1011,7 +1014,13 @@ class Manager extends EventEmitter {
       this.emit('exit', id, { requested, code, everRunning });
       // 起動できなかった・落ちたときは原因を調べる
       if (!requested && !isProxy && (!everRunning || code !== 0) && !(this.firstRunIds && this.firstRunIds.has(id))) {
-        const problems = diagnose((this.logs.get(id) || []).slice(-600), e);
+        const ctx = {
+          freePort: (() => { try { return this._nextPort(e.standalone); } catch { return null; } })(),
+          portUsers: this.portUsers(e.port, id).map((s) => ({ id: s.id, name: s.id === PROXY_ID ? 'プロキシ' : s.displayName || s.name, running: this.statusOf(s.id) !== 'stopped' })),
+          totalMemMB: Math.floor(os.totalmem() / 1048576),
+          freeMemMB: Math.floor(os.freemem() / 1048576),
+        };
+        const problems = diagnose((this.logs.get(id) || []).slice(-600), e, ctx);
         e.lastProblems = { time: Date.now(), crashed: everRunning, problems };
         if (problems.length) this._log(id, `[manager] 🔎 原因の候補: ${problems.map((p) => p.title).join(' / ')} (画面上の案内を見てください)`);
         this._save();

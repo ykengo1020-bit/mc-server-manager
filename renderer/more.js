@@ -174,7 +174,11 @@ function problemsBanner(e) {
     if (a.type === 'disableMod') return h('button', { class: 'btn small primary', onclick: () => act(() => api.disableMod(e.id, a.file), `${a.file} をオフにしました。もう一度起動してみてください`) }, ic('x', 13), 'このMODをオフにする');
     if (a.type === 'searchMod') return h('button', { class: 'btn small primary', onclick: () => { ui.addonQuery = a.query; ui.tab = 'addons'; renderMain(); } }, ic('search', 13), `「${a.query}」を探す`);
     if (a.type === 'java') return h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(e.id, { java: a.version, dismissProblems: true }), `Java ${a.version} にしました。もう一度起動してください`) }, ic('coffee', 13), `Java ${a.version} にする`);
-    if (a.type === 'memory' || a.type === 'port') return h('button', { class: 'btn small', onclick: () => { ui.tab = 'settings'; renderMain(); } }, ic('settings', 13), '設定を開く');
+    if (a.type === 'memSet') return h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(e.id, { memory: a.memory, ...(a.minMemory ? { minMemory: a.minMemory } : {}), dismissProblems: true }), `最大メモリを ${gb(a.memory)} にしました。もう一度起動してください`) }, ic('memory', 13), `${gb(a.memory)} にする`);
+    if (a.type === 'port') return h('span', { class: 'pb-btns' },
+      a.freePort ? h('button', { class: 'btn small primary', onclick: () => act(async () => { await api.setPort(e.id, a.freePort); await api.updateServer(e.id, { dismissProblems: true }); }, `ポートを ${a.freePort} にしました。もう一度起動してください`) }, ic('plug', 13), `ポートを ${a.freePort} に変える`) : null,
+      (a.users || []).filter((u) => u.running).map((u) => h('button', { class: 'btn small', onclick: () => act(() => api.stop(u.id), `「${u.name}」を止めました`) }, ic('stop', 13), `「${u.name}」を止める`)));
+    if (a.type === 'memory') return h('button', { class: 'btn small', onclick: () => { ui.tab = 'settings'; renderMain(); } }, ic('settings', 13), '設定を開く');
     if (a.type === 'eula') return h('button', { class: 'btn small primary', onclick: () => act(() => api.start(e.id)) }, ic('play', 13), '起動する');
     return null;
   };

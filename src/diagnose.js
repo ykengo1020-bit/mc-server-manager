@@ -5,9 +5,10 @@ const JAVA_BY_CLASS = { 52: 8, 55: 11, 60: 16, 61: 17, 65: 21, 66: 22, 67: 23, 6
 /**
  * lines: 最後の数百行
  * 返り値: [{ id, title, detail, fix, action? }]
- * action: { type: 'disableMod', file } | { type: 'searchMod', query } | { type: 'memory' } | { type: 'port' } | { type: 'java', version }
+ * action: { type: 'disableMod', file } | { type: 'searchMod', query } | { type: 'memory' } | { type: 'memSet', memory, minMemory } | { type: 'port', freePort, users } | { type: 'java', version }
+ * ctx: { freePort, portUsers: [{ id, name, running }], totalMemMB, freeMemMB }
  */
-function diagnose(lines, entry) {
+function diagnose(lines, entry, ctx = {}) {
   const text = lines.join('\n');
   const out = [];
   const add = (p) => { if (!out.some((x) => x.id === p.id)) out.push(p); };
@@ -21,15 +22,19 @@ function diagnose(lines, entry) {
 
   // メモリ
   if (/java\.lang\.OutOfMemoryError/.test(text)) {
-    add({ id: 'oom', title: 'メモリが足りません', detail: `最大メモリ(${Math.round(entry.memory / 1024 * 10) / 10} GB)を使い切って落ちました。`, fix: '「設定」タブで最大メモリを増やしてください(MODが多いなら 6〜10 GB)。', action: { type: 'memory' } });
+    const cap = ctx.totalMemMB ? Math.floor(ctx.totalMemMB * 0.7 / 512) * 512 : 0;
+    const to = cap ? Math.min(cap, entry.memory + 2048) : 0;
+    add({ id: 'oom', title: 'メモリが足りません', detail: `最大メモリ(${gb(entry.memory)})を使い切って落ちました。`, fix: to > entry.memory ? `最大メモリを ${gb(to)} に増やすと直る可能性が高いです。` : '「設定」タブで最大メモリを増やすか、MOD・プラグインを減らしてください。', action: to > entry.memory ? { type: 'memSet', memory: to } : { type: 'memory' } });
   }
-  if (/Could not reserve enough space for .*object heap|Invalid maximum heap size|Initial heap size set to a larger value/.test(text)) {
-    add({ id: 'heap', title: 'メモリの設定が大きすぎます', detail: 'パソコンの空きメモリより大きい値を割り当てようとして、Javaが起動できませんでした。', fix: '「設定」タブで最大メモリ・最小メモリを減らしてください。', action: { type: 'memory' } });
+  if (/Could not reserve enough space for .*object heap|Invalid maximum heap size|Initial heap size set to a larger value|insufficient memory for the Java Runtime/.test(text)) {
+    const fit = ctx.freeMemMB ? Math.max(1024, Math.floor(ctx.freeMemMB * 0.7 / 512) * 512) : 0;
+    add({ id: 'heap', title: 'メモリの設定が大きすぎます', detail: `パソコンの空きメモリより大きい値を割り当てようとして、Javaが起動できませんでした${ctx.freeMemMB ? `(今の空き: 約 ${gb(ctx.freeMemMB)})` : ''}。`, fix: fit && fit < entry.memory ? `最大メモリを ${gb(fit)} に下げると起動できます。` : '「設定」タブで最大メモリ・最小メモリを減らしてください。', action: fit && fit < entry.memory ? { type: 'memSet', memory: fit, minMemory: Math.min(entry.minMemory || 1024, fit) } : { type: 'memory' } });
   }
 
   // ポート
   if (/FAILED TO BIND TO PORT|Address already in use|BindException/i.test(text)) {
-    add({ id: 'port', title: `ポート ${entry.port} がほかで使われています`, detail: '同じポートで動いている別のサーバー(またはほかのアプリ)があります。', fix: 'そちらを止めるか、「設定」タブでポートを変えてください。', action: { type: 'port' } });
+    const users = (ctx.portUsers || []).filter((u) => u.running);
+    add({ id: 'port', title: `ポート ${entry.port} がほかで使われています`, detail: users.length ? `「${users.map((u) => u.name).join('」「')}」が同じポートで動いています。` : '同じポートで動いている別のアプリ(または前に起動したサーバーの残り)があります。', fix: ctx.freePort ? `ポートを ${ctx.freePort} に変えるか、${users.length ? 'そちらを止めてください' : 'そのアプリを止めてください'}。` : 'そちらを止めるか、「設定」タブでポートを変えてください。', action: { type: 'port', freePort: ctx.freePort || null, users } });
   }
 
   // EULA
@@ -87,7 +92,21 @@ function diagnose(lines, entry) {
   if (/newer version of Minecraft|was saved with a newer version|The world was last played in a newer version/i.test(text)) {
     add({ id: 'world', title: 'ワールドが新しいバージョンで作られています', detail: 'このサーバーより新しいMinecraftで保存されたワールドは開けません。', fix: 'サーバーのバージョンを上げるか、バックアップから戻してください。' });
   }
+  // 固まって止まった (Watchdog)
+  if (/A single server tick took [\d.]+ seconds|The server has stopped responding|Considering it to be crashed, server will forcibly shutdown/.test(text)) {
+    add({ id: 'watchdog', title: 'サーバーが固まって止まりました', detail: '1回の処理に時間がかかりすぎて、安全のために止められました。', fix: '重いMOD・プラグインや、メモリ不足が原因のことが多いです。最大メモリを増やすか、「軽くする・Java」を試してください。', action: { type: 'memory' } });
+  }
+  // ワールドが使用中
+  if (/session\.lock|already locked|Failed to check session lock/i.test(text)) {
+    add({ id: 'lock', title: 'ワールドが使用中です', detail: '前に起動したサーバーがまだ残っているか、同じワールドを別のサーバーが開いています。', fix: '少し待ってからもう一度起動してください。直らないときはパソコンを再起動してください。' });
+  }
+  // 本体のjarがない
+  if (/Unable to access jarfile|Error: Invalid or corrupt jarfile/.test(text) && !out.some((x) => x.id === 'corrupt')) {
+    add({ id: 'nojar', title: 'サーバー本体のファイルが見つかりません', detail: 'サーバーのフォルダから本体(jar)が消えているか、壊れています。', fix: '「設定」タブの「アップデート」で、同じバージョンを入れ直してください。', action: { type: 'memory' } });
+  }
   return out;
 }
+
+function gb(mb) { return mb >= 1024 ? `${Math.round(mb / 1024 * 10) / 10} GB` : `${mb} MB`; }
 
 module.exports = { diagnose };

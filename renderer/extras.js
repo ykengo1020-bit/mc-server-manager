@@ -327,37 +327,117 @@ function renderPublicCard(e) {
 // ===================== アプリの設定の追加カード =====================
 
 const DISCORD_DEFAULTS = {
-  ja: { start: '🟢 「{server}」が起動しました', stop: '🔴 「{server}」を停止しました', crash: '⚠️ 「{server}」が落ちました (終了コード {code})', join: '➡️ **{player}** が「{server}」に入りました', leave: '⬅️ **{player}** が「{server}」から抜けました', backup: '💾 「{server}」をバックアップしました ({size})' },
-  en: { start: '🟢 “{server}” started', stop: '🔴 “{server}” stopped', crash: '⚠️ “{server}” crashed (exit code {code})', join: '➡️ **{player}** joined “{server}”', leave: '⬅️ **{player}** left “{server}”', backup: '💾 Backed up “{server}” ({size})' },
+  ja: { start: '🟢 「{server}」が起動しました', stop: '🔴 「{server}」を停止しました', crash: '⚠️ 「{server}」が落ちました (終了コード {code})', join: '➡️ **{player}** が「{server}」に入りました', leave: '⬅️ **{player}** が「{server}」から抜けました', chat: '💬 **{player}**: {message}', backup: '💾 「{server}」をバックアップしました ({size})' },
+  en: { start: '🟢 “{server}” started', stop: '🔴 “{server}” stopped', crash: '⚠️ “{server}” crashed (exit code {code})', join: '➡️ **{player}** joined “{server}”', leave: '⬅️ **{player}** left “{server}”', chat: '💬 **{player}**: {message}', backup: '💾 Backed up “{server}” ({size})' },
 };
+const headUrl = (name) => `https://mc-heads.net/avatar/${encodeURIComponent(name || 'Steve')}/128`;
+
+/** Discordの書き方(太字など)を、プレビュー用にHTMLにする */
+function discordMarkdown(text) {
+  const esc = String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const codes = [];
+  let t = esc.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  t = t.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<b><i>$1</i></b>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/__([^_\n]+)__/g, '<u>$1</u>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>')
+    .replace(/(^|[^\w_])_([^_\n]+)_(?!\w)/g, '$1<i>$2</i>')
+    .replace(/~~([^~\n]+)~~/g, '<s>$1</s>')
+    .replace(/\|\|([^|\n]+)\|\|/g, '<span class="dp-spoiler">$1</span>')
+    .replace(/(^|\s)(@everyone|@here)/g, '$1<span class="dp-mention">$2</span>')
+    .replace(/\n/g, '<br>');
+  return t.replace(/\u0000(\d+)\u0000/g, (_, n) => `<code>${codes[n]}</code>`);
+}
+
 function renderDiscordCard() {
   const d = (ui.data.settings && ui.data.settings.discord) || { url: '', events: {} };
   const lang = (window.MCSM_I18N && MCSM_I18N.lang === 'en') ? 'en' : 'ja';
+  const T = (s) => (lang === 'en' && window.MCSM_I18N ? MCSM_I18N.tr(s) : s);
   const url = h('input', { type: 'text', value: d.url || '', placeholder: 'https://discord.com/api/webhooks/...' });
-  const username = h('input', { type: 'text', class: 'no-tr', value: d.username || '', placeholder: 'MC Server Manager', maxlength: 80 });
+  const username = h('input', { type: 'text', class: 'no-tr', value: d.username || '', placeholder: 'MC Server Manager', maxlength: 80, oninput: () => draw() });
   const events = { ...d.events };
   const tpls = { ...(d.templates || {}) };
-  const evLabels = [['start', '起動したとき', 'server'], ['stop', '停止したとき', 'server'], ['crash', '落ちたとき', 'server, code'], ['join', 'プレイヤーが入ったとき', 'player, server'], ['leave', 'プレイヤーが抜けたとき', 'player, server'], ['backup', 'バックアップしたとき', 'server, size']];
+  let playerAvatar = d.playerAvatar !== false;
+  const firstServer = (ui.data.servers || []).find((s) => !s.standalone) || (ui.data.servers || [])[0];
+  const sample = { player: 'Steve', server: firstServer ? (firstServer.displayName || firstServer.name) : T('サバイバル'), code: 1, size: '128.4 MB', message: T('こんにちは！') };
+  const evLabels = [['start', '起動したとき', 'server'], ['stop', '停止したとき', 'server'], ['crash', '落ちたとき', 'server, code'], ['join', 'プレイヤーが入ったとき', 'player, server'], ['leave', 'プレイヤーが抜けたとき', 'player, server'], ['chat', 'ゲーム内のチャット', 'player, message, server'], ['backup', 'バックアップしたとき', 'server, size']];
+  const order = ['start', 'join', 'chat', 'leave', 'backup', 'stop', 'crash'];
+  const defaultFor = (k) => (playerAvatar && k === 'chat' ? '{message}' : DISCORD_DEFAULTS[lang][k]);
   const rows = evLabels.map(([k, l, vars]) => {
-    const inp = h('input', { type: 'text', class: 'no-tr dc-tpl', value: tpls[k] || '', placeholder: DISCORD_DEFAULTS[lang][k], oninput: (ev) => { tpls[k] = ev.target.value; } });
-    return h('div', { class: 'dc-row' },
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events[k] ? true : null, onchange: (ev) => { events[k] = ev.target.checked; } }), ' ' + l),
+    const inp = h('input', { type: 'text', class: 'no-tr dc-tpl', value: tpls[k] || '', placeholder: defaultFor(k), oninput: (ev) => { tpls[k] = ev.target.value; draw(k); } });
+    inp.dataset.k = k;
+    return h('div', { class: `dc-row ${k === 'chat' ? 'is-new' : ''}` },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events[k] ? true : null, onchange: (ev) => { events[k] = ev.target.checked; draw(k); } }), ' ' + l, k === 'chat' ? h('span', { class: 'pill-new' }, 'NEW') : null),
       inp,
       h('span', { class: 'dc-vars no-tr' }, vars.split(', ').map((v) => `{${v}}`).join(' ')));
   });
+
+  // ---- プレビュー ----
+  const sampleName = h('input', { type: 'text', class: 'no-tr', value: 'Steve', maxlength: 16, placeholder: 'Steve', oninput: () => { sample.player = (sampleName.value.replace(/[^A-Za-z0-9_]/g, '') || 'Steve'); draw(); } });
+  const sampleMsg = h('input', { type: 'text', class: 'no-tr', value: sample.message, maxlength: 200, oninput: () => { sample.message = sampleMsg.value || '…'; draw('chat'); } });
+  const feed = h('div', { class: 'dp-feed' });
+  const img = (src, fallback) => {
+    const el = h('img', { src, alt: '', draggable: 'false' });
+    el.onerror = () => { el.replaceWith(h('div', { class: 'dp-avatar-fb' }, fallback)); };
+    return el;
+  };
+  const now = new Date();
+  const time = `${T('今日')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  function draw(focus) {
+    const bot = username.value.trim() || 'MC Server Manager';
+    feed.replaceChildren();
+    let last = null, n = 0;
+    for (const k of order) {
+      if (!events[k]) continue;
+      const tpl = (tpls[k] && tpls[k].trim()) || defaultFor(k);
+      const text = tpl.replace(/\{(\w+)\}/g, (all, v) => (v in sample ? String(sample[v]) : all));
+      const asPlayer = playerAvatar && ['chat', 'join', 'leave'].includes(k);
+      const who = asPlayer ? sample.player : bot;
+      const same = last === who;
+      const msg = h('div', { class: `dp-msg ${same ? 'cont' : ''} ${focus === k ? 'focus' : ''}` });
+      if (!same) {
+        msg.append(h('div', { class: 'dp-avatar' }, asPlayer ? img(headUrl(sample.player), sample.player[0]) : img('assets/logo.png', 'MC')),
+          h('div', { class: 'dp-head' }, h('span', { class: 'dp-name' }, who), asPlayer ? null : h('span', { class: 'dp-app' }, T('アプリ')), h('span', { class: 'dp-time' }, time)));
+      }
+      const body = h('div', { class: 'dp-text' }); body.innerHTML = discordMarkdown(text);
+      msg.append(body);
+      feed.append(msg);
+      last = who; n++;
+    }
+    if (!n) feed.append(h('div', { class: 'dp-empty' }, T('通知することが選ばれていません')));
+    if (focus) { const f = feed.querySelector('.dp-msg.focus'); if (f) f.scrollIntoView({ block: 'nearest' }); }
+  }
+  const avatarSwitch = switchEl(playerAvatar, (on) => {
+    playerAvatar = on;
+    for (const r of rows) { const i = r.querySelector('.dc-tpl'); i.placeholder = defaultFor(i.dataset.k); }
+    draw();
+  });
+  const preview = h('div', { class: 'dp no-tr' },
+    h('div', { class: 'dp-bar' }, h('span', { class: 'dp-hash' }, '#'), h('b', {}, 'minecraft'), h('span', { class: 'dp-tag' }, T('プレビュー'))),
+    feed,
+    h('div', { class: 'dp-try' },
+      h('label', {}, T('試しの名前'), sampleName),
+      h('label', { class: 'grow' }, T('試しのチャット'), sampleMsg)));
+  draw();
+
   return h('div', { class: 'card' },
     h('h3', {}, ic('bell', 16), 'Discord 通知'),
     h('p', { class: 'desc' }, 'Discordのチャンネルにお知らせを送ります。チャンネルの「設定 → 連携サービス → ウェブフック → 新しいウェブフック」で「URLをコピー」して貼ってください。'),
     h('div', {}, h('button', { class: 'btn small', onclick: openDiscordGuide }, ic('info', 14), '設定のしかたを見る')),
     h('div', { class: 'field' }, h('label', {}, 'Webhook URL'), url),
     h('div', { class: 'field' }, h('label', {}, '送り主の名前', h('small', {}, 'Discordに表示される名前。空欄なら MC Server Manager')), username),
-    h('div', { class: 'field' }, h('label', {}, '通知すること と 文面', h('small', {}, '文面は自由に書けます。空欄ならいつもの文面。{player} はプレイヤー名、{server} はサーバー名、{code} は終了コード、{size} は大きさに置き換わります。**太字** なども使えます')),
-      h('div', { class: 'dc-list' }, rows)),
+    h('div', { class: 'prop' },
+      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'プレイヤーの頭をアイコンにする'), h('div', { class: 'prop-desc' }, 'チャット・入った・抜けたのお知らせを、そのプレイヤーの名前と頭の画像で送ります。誰が打ったかひと目でわかります。')),
+      h('div', { class: 'prop-control' }, avatarSwitch)),
+    h('div', { class: 'dc-split' },
+      h('div', { class: 'field' }, h('label', {}, '通知すること と 文面', h('small', {}, '文面は自由に書けます。空欄ならいつもの文面。{player} はプレイヤー名、{message} はチャットの内容、{server} はサーバー名、{code} は終了コード、{size} は大きさに置き換わります。**太字** なども使えます')),
+        h('div', { class: 'dc-list' }, rows)),
+      h('div', { class: 'field dc-preview' }, h('label', {}, 'プレビュー', h('small', {}, '入力するとすぐ変わります')), preview)),
     h('div', { class: 'row-end' },
-      h('button', { class: 'btn ghost', onclick: () => { for (const r of rows) { const i = r.querySelector('.dc-tpl'); i.value = ''; } for (const k of Object.keys(tpls)) delete tpls[k]; username.value = ''; } }, ic('refresh', 14), '文面を元に戻す'),
-      h('button', { class: 'btn ghost', onclick: () => act(() => api.testDiscord(url.value.trim(), username.value.trim()), 'テスト通知を送りました') }, ic('send', 14), 'テスト送信'),
+      h('button', { class: 'btn ghost', onclick: () => { for (const r of rows) { const i = r.querySelector('.dc-tpl'); i.value = ''; } for (const k of Object.keys(tpls)) delete tpls[k]; username.value = ''; draw(); } }, ic('refresh', 14), '文面を元に戻す'),
+      h('button', { class: 'btn ghost', onclick: () => act(() => api.testDiscord(url.value.trim(), username.value.trim(), playerAvatar ? sample.player : null), 'テスト通知を送りました') }, ic('send', 14), 'テスト送信'),
       h('button', { class: 'btn primary', onclick: async () => {
-        try { await api.setSettings({ discord: { url: url.value.trim(), events, templates: tpls, username: username.value.trim() } }); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
+        try { await api.setSettings({ discord: { url: url.value.trim(), events, templates: tpls, username: username.value.trim(), playerAvatar } }); toast('保存しました'); await refresh(true); } catch (err) { toast(cleanError(err), true); }
       } }, ic('check', 14), '保存')));
 }
 

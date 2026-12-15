@@ -69,6 +69,10 @@ class Extras {
         this.joinTold.set(id, told);
         this._discord('join', { player: m[1], server: this.label(this._need(id)) });
       }
+    } else if ((m = /\]: (?:\[Not Secure\] )?<(?:[^<>]*?[\s\]])?([A-Za-z0-9_.]{2,16})> (.+)$/.exec(line))) {
+      // ゲーム内のチャット
+      const msg = m[2].replace(/[\u0000-\u001f\u007f]/g, '').replace(/§[0-9a-fk-or]/gi, '').trim();
+      if (msg) this._discord('chat', { player: m[1], message: msg.slice(0, 1500), server: this.label(this._need(id)) });
     } else if ((m = /\]: ([A-Za-z0-9_.]{2,16}) (left the game|lost connection)/.exec(line))) {
       const set = this.players.get(id);
       const told = this.joinTold.get(id);
@@ -539,6 +543,7 @@ class Extras {
       join: '➡️ **{player}** が「{server}」に入りました',
       leave: '⬅️ **{player}** が「{server}」から抜けました',
       backup: '💾 「{server}」をバックアップしました ({size})',
+      chat: '💬 **{player}**: {message}',
     };
   }
 
@@ -550,6 +555,7 @@ class Extras {
       join: '➡️ **{player}** joined “{server}”',
       leave: '⬅️ **{player}** left “{server}”',
       backup: '💾 Backed up “{server}” ({size})',
+      chat: '💬 **{player}**: {message}',
     };
   }
 
@@ -559,11 +565,18 @@ class Extras {
     const custom = (d.templates || {})[event];
     // 自分で書いた文面があればそれ、なければ画面の言語に合わせた文面
     const en = (global.mcsmLang && global.mcsmLang()) === 'en';
-    const tpl = custom || (en ? Extras.DISCORD_TEMPLATES_EN : Extras.DISCORD_TEMPLATES)[event];
+    // プレイヤーの発言・入退室は、送り主をプレイヤーの名前と頭の画像にできる
+    const asPlayer = d.playerAvatar !== false && vars.player && ['chat', 'join', 'leave'].includes(event);
+    const tpl = custom || (asPlayer && event === 'chat' ? '{message}' : (en ? Extras.DISCORD_TEMPLATES_EN : Extras.DISCORD_TEMPLATES)[event]);
     const text = tpl.replace(/\{(\w+)\}/g, (all, k) => (k in vars ? String(vars[k]) : all));
-    this.discordQueue.push({ text, raw: true });
+    const item = { text, raw: true };
+    if (asPlayer) { item.name = vars.player; item.avatar = Extras.headUrl(vars.player); }
+    this.discordQueue.push(item);
     this._flushDiscord();
   }
+
+  /** プレイヤーの頭の画像 (名前から) */
+  static headUrl(name) { return `https://mc-heads.net/avatar/${encodeURIComponent(name)}/128`; }
 
   async _flushDiscord() {
     if (this.discordBusy) return;
@@ -571,7 +584,11 @@ class Extras {
     try {
       while (this.discordQueue.length) {
         const item = this.discordQueue.shift();
-        await this.sendDiscord(item.text, null, true).catch(() => {});
+        // 同じ送り主が続くときは1つにまとめて送る (チャットが多いときにDiscordの回数制限に引っかからないように)
+        while (this.discordQueue.length && this.discordQueue[0].name === item.name && this.discordQueue[0].avatar === item.avatar && (item.text + '\n' + this.discordQueue[0].text).length <= 1900) {
+          item.text += '\n' + this.discordQueue.shift().text;
+        }
+        await this.sendDiscord(item.text, null, true, item.name, item.avatar).catch(() => {});
         await new Promise((r) => setTimeout(r, 1200));
       }
     } finally {
@@ -579,14 +596,20 @@ class Extras {
     }
   }
 
-  async sendDiscord(content, url, raw, name) {
+  async sendDiscord(content, url, raw, name, avatar) {
     const dset = this.m.settings().discord || {};
     url = url || dset.url;
     if (!/^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\//.test(url || '')) throw new Error('DiscordのWebhook URLを入れてください (https://discord.com/api/webhooks/... の形)');
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
-      body: JSON.stringify({ username: String(name != null ? name : (dset.username || '')).trim().slice(0, 80) || 'MC Server Manager', content: String(raw ? content : (global.mcsmTr || String)(content)).slice(0, 1900) }),
+      body: JSON.stringify({
+        username: String(name != null ? name : (dset.username || '')).trim().slice(0, 80) || 'MC Server Manager',
+        ...(avatar ? { avatar_url: avatar } : {}),
+        content: String(raw ? content : (global.mcsmTr || String)(content)).slice(0, 1900),
+        // ゲーム内で @everyone などと打たれても、Discordで通知が飛ばないようにする
+        allowed_mentions: { parse: [] },
+      }),
     });
     if (!res.ok) throw new Error(`Discordに送れませんでした (HTTP ${res.status})`);
   }

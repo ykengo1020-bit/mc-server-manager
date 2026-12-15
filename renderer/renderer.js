@@ -300,7 +300,7 @@ function navItem({ icon, label, active, onclick }) {
 function sidebarItem(e) {
   const meta = e.id === PROXY_ID ? `入口 · ポート ${e.port}` : `${typeInfo(e.type).label} ${e.mcVersion}`;
   return h('div', { class: `item ${ui.view === 'server' && ui.selected === e.id ? 'active' : ''}`, onclick: () => select(e.id), oncontextmenu: (ev) => serverMenu(ev, e) },
-    h('div', { class: 'ico-wrap' }, serverAvatar(e, 34), h('span', { class: `dot ${e.status}` })),
+    h('div', { class: 'ico-wrap' }, serverAvatar(e, 34), h('span', { class: `dot ${e.status} ${failedOf(e) ? 'failed' : ''}` })),
     h('div', { class: 'name' }, nameOf(e), h('div', { class: 'sub' }, meta)),
     e.isHub ? h('span', { class: 'badge hub' }, 'HUB') : e.standalone ? h('span', { class: 'badge direct' }, '直接') : null);
 }
@@ -589,7 +589,8 @@ function gridSummary() {
 function serverCard(e) {
   const t = typeInfo(e.type);
   const addr = e.id === PROXY_ID || e.standalone ? `localhost:${e.port}` : `/server ${e.id}`;
-  return h('div', { class: `card server-card ${e.status}`, style: `--c:${t.color}`, onclick: () => select(e.id), oncontextmenu: (ev) => serverMenu(ev, e) },
+  const failed = failedOf(e);
+  return h('div', { class: `card server-card ${e.status} ${failed ? 'failed' : ''}`, style: `--c:${t.color}`, onclick: () => select(e.id), oncontextmenu: (ev) => serverMenu(ev, e) },
     h('div', { class: 'sc-top' },
       serverAvatar(e, 52),
       h('div', { class: 'sc-title' },
@@ -599,10 +600,56 @@ function serverCard(e) {
       h('div', {}, ic('hash', 13), e.id === PROXY_ID ? `Velocity ${e.version || ''}` : `Minecraft ${e.mcVersion}`),
       h('div', {}, ic('plug', 13), addr),
       h('div', {}, ic('memory', 13), gb(e.memory))),
+    e.status === 'running' ? liveChips(e) : null,
     h('div', { class: 'sc-foot' },
-      h('span', { class: `status-pill ${e.status}` }, h('span', { class: `dot ${e.status}` }), STATUS_LABEL[e.status]),
+      failed
+        ? h('span', { class: 'status-pill failed', title: '押すと原因と直し方を表示します' }, ic('alert', 13), failed)
+        : h('span', { class: `status-pill ${e.status}` }, h('span', { class: `dot ${e.status}` }), STATUS_LABEL[e.status]),
       h('div', { class: 'sc-actions' }, ...startStopButtons(e, true))));
 }
+
+/** 起動できなかった・落ちたときの短い印 (なければ null) */
+function failedOf(e) {
+  if (!e || e.status !== 'stopped' || !e.lastProblems) return null;
+  return e.lastProblems.crashed ? '落ちました' : '起動できませんでした';
+}
+
+// ---- 動いているサーバーの「稼働時間」と「人数」 ----
+ui.livePlayers = {};
+function fmtAgo(ms) {
+  const m = Math.max(0, Math.floor(ms / 60000));
+  if (m < 1) return 'たった今';
+  if (m < 60) return `${m}分`;
+  const hr = Math.floor(m / 60);
+  return hr < 24 ? `${hr}時間${m % 60 ? `${m % 60}分` : ''}` : `${Math.floor(hr / 24)}日${hr % 24 ? `${hr % 24}時間` : ''}`;
+}
+function liveChips(e) {
+  const n = (ui.livePlayers[e.id] || []).length;
+  const up = h('span', { class: 'up', 'data-up': e.id, title: '起動してからの時間' }, ic('clock', 12), e._startedAt ? fmtAgo(Date.now() - e._startedAt) : '-');
+  const names = (ui.livePlayers[e.id] || []).join(', ');
+  const ppl = h('span', { class: `ppl ${n ? '' : 'zero'}`, 'data-ppl': e.id, title: names || 'まだ誰もいません' }, ic('users', 12), `${n}人`);
+  return h('div', { class: 'sc-live' }, up, ppl);
+}
+/** 画面を作り直さずに、数字だけ書き換える */
+function tickLive() {
+  if (!ui.data) return;
+  for (const el of document.querySelectorAll('[data-up]')) {
+    const e = findEntry(el.dataset.up);
+    if (e && e._startedAt) el.lastChild.textContent = fmtAgo(Date.now() - e._startedAt);
+  }
+  for (const el of document.querySelectorAll('[data-ppl]')) {
+    const list = ui.livePlayers[el.dataset.ppl] || [];
+    el.lastChild.textContent = `${list.length}人`;
+    el.classList.toggle('zero', !list.length);
+    el.title = list.join(', ') || 'まだ誰もいません';
+  }
+}
+async function loadLivePlayers() {
+  try { const s = await api.getStats(); ui.livePlayers = s.players || {}; } catch { /* */ }
+  tickLive();
+}
+setInterval(tickLive, 30 * 1000);
+try { api.on('players', () => loadLivePlayers()); } catch { /* */ }
 
 function renderGridCards() {
   const hub = curPage() === 'hub';
@@ -1148,6 +1195,94 @@ function renderLookCard() {
       }))));
 }
 
+// ===================== 初めての人向けの案内 =====================
+
+const TOUR_STEPS = [
+  { center: true, title: 'MC Server Manager へようこそ！', text: 'マイクラのサーバーを、ひとつの画面でまとめて動かせるアプリです。かんたんに使い方を案内します(30秒ほど)。' },
+  { sel: '#btn-add', title: 'サーバーを作る', text: 'ここからサーバーを追加します。Paper・Fabric・Forge などの種類とバージョンを選ぶだけで、必要なものはアプリが全部ダウンロードします。' },
+  { sel: '#page-switch', title: 'ハブ と 単体', text: '「ハブ」は、ロビーから /server でほかのサーバーへ移動できるネットワーク。「単体」は、ひとつずつ直接入るサーバーです。ここで行き来できます。' },
+  { sel: '#server-list', title: 'サーバーの一覧', text: '押すとそのサーバーの画面が開きます。コンソール・プレイヤー・MOD/プラグイン・バックアップなどはそこから。右クリックでもいろいろできます。' },
+  { sel: '.sidebar-footer', title: 'まとめて起動・停止', text: '「全部起動」で今のページのサーバーをまとめて起動します。止めるときも、ワールドを保存してから安全に止めます。' },
+  { sel: '#btn-theme', title: 'ライト / ダーク', text: '画面の明るさをすぐ切り替えられます。' },
+  { sel: '#btn-settings', title: 'アプリの設定', text: 'Discord通知・バックアップ・スマホからの操作・外観などはここ。この案内も、設定の「使い方の案内」からもう一度見られます。' },
+];
+
+function maybeStartTour() {
+  if (!ui.data || (ui.data.settings && ui.data.settings.onboarded)) return;
+  if (needsModeChoice()) return; // 最初の「どちらで使う？」を選んでから
+  setTimeout(startTour, 500);
+}
+
+function startTour() {
+  const old = $('#tour');
+  if (old) old.remove();
+  let i = 0;
+  const hole = h('div', { class: 't-hole none' });
+  const box = h('div', { class: 't-box' });
+  const root = h('div', { id: 'tour', role: 'dialog' }, hole, box);
+  document.body.append(root);
+  const done = async () => {
+    root.remove();
+    window.removeEventListener('resize', place);
+    document.removeEventListener('keydown', onKey, true);
+    try { await api.setSettings({ onboarded: true }); ui.data.settings.onboarded = true; } catch { /* */ }
+  };
+  const onKey = (ev) => {
+    if (ev.key === 'Escape') { ev.preventDefault(); done(); }
+    else if (ev.key === 'ArrowRight' || ev.key === 'Enter') { ev.preventDefault(); next(); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); if (i > 0) { i--; show(); } }
+  };
+  const next = () => { if (i < TOUR_STEPS.length - 1) { i++; show(); } else done(); };
+  function place() {
+    const st = TOUR_STEPS[i];
+    const el = st.sel && $(st.sel);
+    if (!el || st.center) {
+      hole.classList.add('none');
+      box.classList.add('center');
+      box.style.left = `${(innerWidth - 420) / 2}px`;
+      box.style.top = `${Math.max(40, (innerHeight - box.offsetHeight) / 2)}px`;
+      return;
+    }
+    box.classList.remove('center');
+    hole.classList.remove('none');
+    const r = el.getBoundingClientRect(), pad = 6;
+    Object.assign(hole.style, { left: `${r.left - pad}px`, top: `${r.top - pad}px`, width: `${r.width + pad * 2}px`, height: `${r.height + pad * 2}px` });
+    // 吹き出しは、右に入ればターゲットの右、入らなければ下か上
+    const bw = 340, bh = box.offsetHeight || 180;
+    let left = r.right + 18, top = r.top + r.height / 2 - bh / 2;
+    if (left + bw > innerWidth - 12) { left = Math.min(innerWidth - bw - 12, Math.max(12, r.left)); top = r.bottom + 16; if (top + bh > innerHeight - 12) top = r.top - bh - 16; }
+    box.style.left = `${left}px`;
+    box.style.top = `${Math.min(innerHeight - bh - 12, Math.max(12, top))}px`;
+  }
+  function show() {
+    const st = TOUR_STEPS[i];
+    const last = i === TOUR_STEPS.length - 1;
+    const content = h('div', { class: 't-anim' },
+      st.center ? h('img', { src: 'assets/logo.png', alt: '' }) : h('div', { class: 't-step' }, `${i} / ${TOUR_STEPS.length - 1}`),
+      h('div', { class: 't-title' }, st.title),
+      h('div', { class: 't-text' }, st.text),
+      h('div', { class: 't-foot' },
+        h('div', { class: 't-dots' }, TOUR_STEPS.slice(1).map((_, k) => h('i', { class: k + 1 === i ? 'on' : '' }))),
+        last ? null : h('button', { class: 'btn ghost small', onclick: done }, 'スキップ'),
+        i > 1 ? h('button', { class: 'btn small', onclick: () => { i--; show(); } }, '戻る') : null,
+        h('button', { class: 'btn primary small', onclick: next }, st.center ? 'はじめる' : last ? '使いはじめる' : '次へ')));
+    box.replaceChildren(content);
+    requestAnimationFrame(place);
+    const b = box.querySelector('.btn.primary'); if (b) b.focus();
+  }
+  window.addEventListener('resize', place);
+  document.addEventListener('keydown', onKey, true);
+  // 暗い部分を押してもスキップしない(うっかり閉じないように)。吹き出しの外を押したら次へは進めない
+  show();
+}
+
+function renderTourCard() {
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('info', 16), '使い方の案内'),
+    h('p', { class: 'desc' }, '初めて開いたときに出る、画面の案内をもう一度見られます。'),
+    h('button', { class: 'btn small', onclick: () => { ui.view = 'grid'; renderSidebar(); renderMain(); setTimeout(startTour, 350); } }, ic('play', 14), '案内を見る'));
+}
+
 // ===================== アプリの設定 =====================
 
 /** 新しいサーバーの初期値 */
@@ -1271,6 +1406,7 @@ function renderAppSettings() {
           ui.data.settings.curseforgeKey ? h('button', { class: 'btn ghost', onclick: async () => { await api.setSettings({ curseforgeKey: '' }); toast('削除しました'); refresh(true); } }, '削除') : null))]],
     ['アプリ', [
       renderAppUpdateCard(),
+      renderTourCard(),
       h('div', { class: 'card' },
         h('h3', {}, ic('shield', 16), 'LAN・ファイアウォール'),
         h('p', { class: 'desc' }, `同じLANの人が入れるように、Windowsのファイアウォールでポート(${ui.firewall && ui.firewall.port || '25565'})を開けます。管理者の確認画面が出ます。`),
@@ -1330,6 +1466,7 @@ function renderModeChoice() {
     ui.view = 'grid';
     renderSidebar();
     renderMain();
+    maybeStartTour();
   };
   const card = (mode, icon, title, desc, points) =>
     h('div', { class: `card mode-card ${mode}`, onclick: () => choose(mode) },
@@ -1833,6 +1970,10 @@ api.on('status', (id, status) => {
   if (e) e.status = status;
   renderSidebar();
   softRender();
+  // 起動した時刻・失敗の原因は少しあとで決まるので、取り直す
+  if (status === 'running' || status === 'stopped') {
+    setTimeout(async () => { try { ui.data = await api.state(); renderSidebar(); if (!ui.task) softRender(); loadLivePlayers(); } catch { /* */ } }, 400);
+  }
 });
 let changedTimer;
 api.on('changed', () => {
@@ -1866,4 +2007,6 @@ for (const el of document.querySelectorAll('[data-ic]')) el.prepend(ic(el.datase
   ui.info = await api.info();
   $('#app-ver').textContent = 'v' + ui.info.version;
   await refresh(true);
+  loadLivePlayers();
+  maybeStartTour();
 })();

@@ -478,7 +478,9 @@ app.whenReady().then(() => {
   handle('checkUpdate', (id) => extras.checkUpdate(id));
   handle('applyUpdate', (id) => busyTask(() => extras.applyUpdate(id)));
   handle('cloneServer', (id, opts) => busyTask(() => extras.cloneServer(id, opts)));
-  handle('testDiscord', (url, name) => extras.sendDiscord(tr('✅ MC Server Manager からのテスト通知です'), url, true, name));
+  handle('testDiscord', (url, name, player) => player
+    ? extras.sendDiscord(tr('💬 MC Server Manager からのテスト通知です'), url, true, player, extras.constructor.headUrl(player))
+    : extras.sendDiscord(tr('✅ MC Server Manager からのテスト通知です'), url, true, name));
   handle('openPlayit', () => busyTask(() => extras.openPlayit(async (p) => { const err = await shell.openPath(p); if (err) throw new Error(err); })));
   handle('setPublicAddress', (id, addr) => extras.setPublicAddress(id, addr));
   manager.on('players', (id) => send('players', id));
