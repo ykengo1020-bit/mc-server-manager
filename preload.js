@@ -5,6 +5,7 @@ const EVENTS = ['app-update', 'app-update-downloading', 'app-update-failed', 'pl
 
 contextBridge.exposeInMainWorld('api', {
   lang: ipcRenderer.sendSync('mcsm-lang'),
+  look: ipcRenderer.sendSync('mcsm-look'),
   reloadWindow: () => invoke('reloadWindow'),
   state: () => invoke('state'),
   info: () => invoke('info'),

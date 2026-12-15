@@ -21,6 +21,21 @@ const tr = (s) => (currentLang() === 'en' ? i18n.tr(s) : s);
 global.mcsmTr = tr;
 global.mcsmLang = currentLang;
 ipcMain.on('mcsm-lang', (e) => { e.returnValue = currentLang(); });
+/** 見た目: 自動 / ライト / ダーク と アニメーション */
+function currentLook() {
+  const st = (manager && manager.settings && manager.settings()) || {};
+  return { theme: ['light', 'dark'].includes(st.theme) ? st.theme : 'auto', animations: st.animations !== false };
+}
+function applyNativeTheme() {
+  try {
+    const { nativeTheme } = require('electron');
+    const t = currentLook().theme;
+    nativeTheme.themeSource = t === 'auto' ? 'system' : t;
+    const dark = t === 'dark' || (t === 'auto' && nativeTheme.shouldUseDarkColors);
+    if (win && !win.isDestroyed()) win.setBackgroundColor(dark ? '#16181c' : '#f3f5f9');
+  } catch { /* */ }
+}
+ipcMain.on('mcsm-look', (e) => { e.returnValue = currentLook(); });
 
 let win = null;
 let manager = null;
@@ -54,7 +69,7 @@ function createWindow() {
     height: 820,
     minWidth: 980,
     minHeight: 620,
-    backgroundColor: '#16181c',
+    backgroundColor: (() => { try { applyNativeTheme(); const { nativeTheme } = require('electron'); return nativeTheme.shouldUseDarkColors ? '#16181c' : '#f3f5f9'; } catch { return '#16181c'; } })(),
     title: 'MC Server Manager',
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'renderer', 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png'),
@@ -598,7 +613,7 @@ app.whenReady().then(() => {
   });
 
   // アプリ全体の設定
-  handle('setSettings', (patch) => manager.setSettings(patch));
+  handle('setSettings', (patch) => { const r = manager.setSettings(patch); if (patch && (patch.theme !== undefined)) applyNativeTheme(); return r; });
   handle('reloadWindow', () => { if (win && !win.isDestroyed()) win.webContents.reloadIgnoringCache(); });
 
   handle('openFolder', (id) => shell.openPath(id ? manager.dirOf(id) : manager.baseDir));

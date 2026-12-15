@@ -109,6 +109,8 @@ class Manager extends EventEmitter {
     if (patch.defaultMode !== undefined && !['hub', 'standalone'].includes(patch.defaultMode)) delete patch.defaultMode;
     if (patch.closeAction !== undefined && !['quit', 'tray'].includes(patch.closeAction)) delete patch.closeAction;
     if (patch.lang !== undefined && !['auto', 'ja', 'en'].includes(patch.lang)) delete patch.lang;
+    if (patch.theme !== undefined && !['auto', 'light', 'dark'].includes(patch.theme)) delete patch.theme;
+    if (patch.animations !== undefined) patch.animations = !!patch.animations;
     for (const k of ['defaultMemory', 'defaultMinMemory']) {
       if (patch[k] === undefined) continue;
       const n = Math.round(Number(patch[k]));
@@ -315,6 +317,8 @@ class Manager extends EventEmitter {
           defaultProps: st.defaultProps || {},
           autoUpdate: st.autoUpdate !== false,
           lang: st.lang || 'auto',
+          theme: st.theme || 'auto',
+          animations: st.animations !== false,
           backupKeep: st.backupKeep || 10,
           web: { enabled: !!(st.web && st.web.enabled), port: (st.web && st.web.port) || 8123, token: (st.web && st.web.token) || '' },
           discord: st.discord || { url: '', events: { start: true, stop: true, crash: true, join: true, leave: true, backup: false } },

@@ -354,8 +354,39 @@ async function select(id, tab) {
 
 // ===================== メイン =====================
 
+/** 画面(ページ・サーバー・タブ)が変わったときだけ、入ってくる動きを付ける。定期更新では動かさない */
+let lastViewKey = '';
+function markEnter() {
+  const main = $('#main');
+  const key = [ui.view, ui.view === 'server' ? ui.selected : '', ui.view === 'server' ? ui.tab : '', curPage ? curPage() : ''].join('|');
+  if (key === lastViewKey) return;
+  const sameServer = lastViewKey.split('|')[1] === key.split('|')[1] && ui.view === 'server';
+  lastViewKey = key;
+  main.classList.remove('entering', 'entering-tab');
+  void main.offsetWidth;
+  main.classList.add(sameServer ? 'entering-tab' : 'entering');
+  clearTimeout(markEnter.t);
+  markEnter.t = setTimeout(() => main.classList.remove('entering', 'entering-tab'), 900);
+}
+
+/** タブが横にはみ出すときは、端をうすくして、今のタブが見えるようにする */
+function fitTabs() {
+  const t = $('.tabs');
+  if (!t) return;
+  const more = () => {
+    t.classList.toggle('more-r', t.scrollLeft + t.clientWidth < t.scrollWidth - 2);
+    t.classList.toggle('more-l', t.scrollLeft > 2);
+  };
+  const a = t.querySelector('.tab.active');
+  if (a && (a.offsetLeft + a.offsetWidth > t.scrollLeft + t.clientWidth || a.offsetLeft < t.scrollLeft)) t.scrollLeft = a.offsetLeft - 40;
+  more();
+  t.addEventListener('scroll', more, { passive: true });
+  t.addEventListener('wheel', (ev) => { if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX) && t.scrollWidth > t.clientWidth) { t.scrollLeft += ev.deltaY; ev.preventDefault(); } }, { passive: false });
+}
+
 function renderMain() {
   const main = $('#main');
+  try { markEnter(); } catch { /* */ }
   if (needsModeChoice()) {
     if (!main.querySelector('.mode-choice')) main.replaceChildren(renderModeChoice());
     return;
@@ -382,6 +413,7 @@ function renderMain() {
     h('div', { id: 'srv-body', class: 'tab-body' }, renderTab(e))
   );
   if (ui.tab === 'console') { const c = $('.console'); if (c) c.scrollTop = c.scrollHeight; }
+  fitTabs();
 }
 
 /** 入力中の内容を消さないように、ヘッダーや一覧だけ更新する */
@@ -923,7 +955,7 @@ function renderServerSettings(e) {
   const idInput = h('input', { type: 'text', value: e.id, maxlength: 32, disabled: isProxy || e.isHub ? true : null, oninput: () => { const v = idInput.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''); if (v !== idInput.value) idInput.value = v; } });
   const cards = [
     h('div', { class: 'card' },
-      h('h3', {}, '見た目'),
+      h('h3', {}, ic('image', 16), '見た目'),
       h('p', { class: 'desc' }, 'アイコン画像はMinecraftのサーバーリストにも表示されます (server-icon.png)。'),
       h('div', { class: 'look' },
         h('div', { class: 'head-avatar big', onclick: () => act(() => api.setIcon(e.id)) }, serverAvatar(e, 84), h('span', { class: 'edit' }, ic('image', 16))),
@@ -954,14 +986,14 @@ function renderServerSettings(e) {
     renderUpdateCard(e),
     !isProxy ? renderCloneCard(e) : null,
     h('div', { class: 'card' },
-      h('h3', {}, 'メモリ・起動オプション'),
+      h('h3', {}, ic('memory', 16), 'メモリ・起動オプション'),
       h('p', { class: 'desc' }, 'このサーバーが使うメモリの量です。次の起動から反映されます。'),
       h('div', { class: 'field' }, h('label', {}, '最大メモリ', h('small', {}, '-Xmx')), mem.el),
       !isProxy ? h('div', { class: 'field' }, h('label', {}, '最小メモリ', h('small', {}, '-Xms: 起動したときに確保する量')), minMem.el) : null,
       h('div', { class: 'field' }, h('label', {}, '追加のJava引数', h('small', {}, 'わかる人向け。アプリの設定の共通の引数のあとに付きます')), javaArgs),
       h('div', { class: 'row-end' }, h('button', { class: 'btn primary', onclick: () => act(() => api.updateServer(e.id, { memory: mem.value, ...(isProxy ? {} : { minMemory: Math.min(minMem.value, mem.value) }), javaArgs: javaArgs.value }), '保存しました') }, ic('check', 14), '保存'))),
     h('div', { class: 'card' },
-      h('h3', {}, '情報'),
+      h('h3', {}, ic('info', 16), '情報'),
       h('div', { class: 'kv' },
         h('div', { class: 'k' }, '種類'), h('div', {}, `${typeInfo(e.type).label} ${e.mcVersion || e.version || ''}${e.loaderVersion ? ` (${e.loaderVersion})` : ''}`),
         e.modpack ? [h('div', { class: 'k' }, 'modpack'), h('div', {}, `${e.modpack.name} ${e.modpack.version || ''}`)] : null,
@@ -987,11 +1019,133 @@ function renderServerSettings(e) {
   }
   if (!isProxy && !e.isHub) {
     cards.push(h('div', { class: 'card danger-zone' },
-      h('h3', {}, 'サーバーを削除'),
+      h('h3', {}, ic('trash', 16), 'サーバーを削除'),
       h('p', { class: 'desc' }, 'ワールド・プラグイン・MOD・設定を含むフォルダがまるごと消えます。元に戻せません。'),
       h('button', { class: 'btn danger', onclick: () => confirmDelete(e) }, ic('trash', 14), '削除する')));
   }
-  return h('div', { class: 'settings' }, cards);
+  return settingsLayout([[null, cards]]);
+}
+
+// ===================== 設定の見やすいレイアウト =====================
+
+/**
+ * 設定カードを「左に目次・右に中身」で並べる。
+ * groups: [[見出し, [カード…]], …]  見出しが null ならグループ名なし
+ */
+function settingsLayout(groups, { search = true } = {}) {
+  const nav = h('nav', { class: 'set-nav' });
+  const body = h('div', { class: 'settings set-body' });
+  const links = [];
+  let n = 0;
+  for (const [label, cards] of groups) {
+    const list = cards.filter(Boolean);
+    if (!list.length) continue;
+    const sec = h('section', { class: 'set-group' });
+    if (label) {
+      sec.append(h('div', { class: 'set-group-title' }, label));
+      nav.append(h('div', { class: 'set-nav-group' }, label));
+    }
+    for (const card of list) {
+      const id = `set-${++n}`;
+      card.id = id;
+      card.classList.add('set-card');
+      const head = card.querySelector('h3');
+      const title = head ? head.textContent.replace(/\s*\(\d+\)$/, '').trim() : '';
+      const icon = head && head.querySelector('.ic');
+      const link = h('a', { class: 'set-link', href: '#', onclick: (ev) => {
+        ev.preventDefault();
+        card.scrollIntoView({ behavior: document.documentElement.dataset.motion === 'on' ? 'smooth' : 'auto', block: 'start' });
+        card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
+      } }, icon ? icon.cloneNode(true) : h('span', { class: 'set-dot' }), h('span', {}, title));
+      link.dataset.target = id;
+      links.push(link);
+      nav.append(link);
+      sec.append(card);
+    }
+    body.append(sec);
+  }
+  let box = null;
+  if (search) {
+    const empty = h('div', { class: 'set-empty hidden' }, ic('search', 18), '見つかりませんでした');
+    const input = h('input', { type: 'search', placeholder: '設定を検索', oninput: () => {
+      const q = input.value.trim().toLowerCase();
+      let any = false;
+      for (const sec of body.querySelectorAll('.set-group')) {
+        let secAny = false;
+        for (const card of sec.querySelectorAll('.set-card')) {
+          const hit = !q || card.textContent.toLowerCase().includes(q) || [...card.querySelectorAll('input,select,option')].some((x) => (x.placeholder || x.value || x.textContent || '').toLowerCase().includes(q));
+          card.classList.toggle('hidden', !hit);
+          const link = links.find((l) => l.dataset.target === card.id);
+          if (link) link.classList.toggle('hidden', !hit);
+          if (hit) { secAny = true; any = true; }
+        }
+        sec.classList.toggle('hidden', !secAny);
+      }
+      for (const g of nav.querySelectorAll('.set-nav-group')) {
+        let el = g.nextElementSibling, vis = false;
+        while (el && !el.classList.contains('set-nav-group')) { if (!el.classList.contains('hidden')) vis = true; el = el.nextElementSibling; }
+        g.classList.toggle('hidden', !vis);
+      }
+      empty.classList.toggle('hidden', any);
+    } });
+    box = h('label', { class: 'set-search' }, ic('search', 15), input);
+    body.append(empty);
+  }
+  const wrap = h('div', { class: 'set-layout' }, h('div', { class: 'set-side' }, box, nav), body);
+  // 今見ているところを目次で光らせる
+  requestAnimationFrame(() => {
+    const sc = wrap.closest('.page, .tab-body');
+    if (!sc) return;
+    const spy = () => {
+      const top = sc.getBoundingClientRect().top + 90;
+      let cur = null;
+      for (const card of body.querySelectorAll('.set-card:not(.hidden)')) { if (card.getBoundingClientRect().top <= top) cur = card.id; }
+      if (!cur) { const f = body.querySelector('.set-card:not(.hidden)'); cur = f && f.id; }
+      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) { const all = body.querySelectorAll('.set-card:not(.hidden)'); if (all.length) cur = all[all.length - 1].id; }
+      for (const l of links) l.classList.toggle('on', l.dataset.target === cur);
+    };
+    sc.addEventListener('scroll', spy, { passive: true });
+    spy();
+  });
+  return wrap;
+}
+
+/** ライト/ダークの切り替えと保存 */
+async function setTheme(v) {
+  try { window.mcsmLook && mcsmLook.setTheme(v); } catch { /* */ }
+  ui.data.settings.theme = v;
+  updateThemeButton();
+  try { await api.setSettings({ theme: v }); } catch (err) { toast(cleanError(err), true); }
+}
+function updateThemeButton() {
+  const b = $('#btn-theme');
+  if (!b) return;
+  const dark = window.mcsmLook ? mcsmLook.resolved === 'dark' : true;
+  b.replaceChildren(ic(dark ? 'moon' : 'sun', 15));
+  b.title = dark ? 'ライトモードにする' : 'ダークモードにする';
+}
+
+/** 外観 (テーマ・アニメーション) */
+function renderLookCard() {
+  const st = appSettings();
+  const cur = st.theme || 'auto';
+  const opts = [['auto', '自動', 'monitor'], ['light', 'ライト', 'sun'], ['dark', 'ダーク', 'moon']];
+  const seg = h('div', { class: 'theme-pick' }, opts.map(([v, label, icon]) =>
+    h('button', { class: `theme-opt ${v === cur ? 'on' : ''}`, onclick: async (ev) => {
+      for (const b of seg.children) b.classList.toggle('on', b === ev.currentTarget);
+      await setTheme(v);
+    } },
+      h('span', { class: `theme-swatch ${v}` }, h('i'), h('i'), h('i')),
+      h('span', { class: 'theme-name' }, ic(icon, 14), label))));
+  return h('div', { class: 'card' },
+    h('h3', {}, ic('sparkles', 16), '外観'),
+    h('p', { class: 'desc' }, '画面の色を選べます。「自動」はWindowsの設定(ライト/ダーク)に合わせます。左上の月・太陽のボタンでもすぐ切り替えられます。'),
+    seg,
+    h('div', { class: 'prop', style: 'margin-top:14px' },
+      h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'アニメーション'), h('div', { class: 'prop-desc' }, '画面を切り替えたときの動きなどを付けます。Windowsで「アニメーション効果」をオフにしているときは、ここに関係なく動きを止めます。')),
+      h('div', { class: 'prop-control' }, switchEl(st.animations !== false, async (on) => {
+        try { window.mcsmLook && mcsmLook.setMotion(on); await api.setSettings({ animations: on }); ui.data.settings.animations = on; toast(on ? 'アニメーションをオンにしました' : 'アニメーションをオフにしました'); } catch (err) { toast(cleanError(err), true); }
+      }))));
 }
 
 // ===================== アプリの設定 =====================
@@ -1074,7 +1228,8 @@ function renderAppSettings() {
   const key = h('input', { type: 'password', placeholder: ui.data.settings.curseforgeKey ? '設定済み (変更するときだけ入力)' : 'CurseForge の API キー' });
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'アプリの設定'), h('p', { class: 'hint' }, `MC Server Manager v${ui.info.version}`))),
-    h('div', { class: 'settings' },
+    settingsLayout([['基本', [
+      renderLookCard(),
       h('div', { class: 'card' },
         h('h3', {}, ic('globe', 16), '言語 / Language'),
         h('p', { class: 'desc' }, '画面の言語を選べます。変えるとすぐに画面を読み込み直します。'),
@@ -1096,13 +1251,14 @@ function renderAppSettings() {
           }, ['ハブ', '単体']);
           return h('div', { style: 'max-width:320px' }, sw.el);
         })()),
+      renderBehaviorCard()]],
+    ['新しいサーバー', [
       renderDefaultsCard(),
       renderDefaultPropsCard(),
-      renderBehaviorCard(),
-      renderBackupSettingsCard(),
+      renderBackupSettingsCard()]],
+    ['通知・連携', [
       renderDiscordCard(),
       renderWebCard(),
-      renderAppUpdateCard(),
       h('div', { class: 'card' },
         h('h3', {}, ic('key', 16), 'CurseForge の API キー'),
         h('p', { class: 'desc' }, 'CurseForgeからアドオン/MODを探すには、無料のAPIキーが必要です。',
@@ -1112,7 +1268,9 @@ function renderAppSettings() {
           h('button', { class: 'btn primary', onclick: async () => {
             try { await api.setSettings({ curseforgeKey: key.value.trim() }); key.value = ''; toast('保存しました'); refresh(true); } catch (err) { toast(cleanError(err), true); }
           } }, ic('check', 14), '保存'),
-          ui.data.settings.curseforgeKey ? h('button', { class: 'btn ghost', onclick: async () => { await api.setSettings({ curseforgeKey: '' }); toast('削除しました'); refresh(true); } }, '削除') : null)),
+          ui.data.settings.curseforgeKey ? h('button', { class: 'btn ghost', onclick: async () => { await api.setSettings({ curseforgeKey: '' }); toast('削除しました'); refresh(true); } }, '削除') : null))]],
+    ['アプリ', [
+      renderAppUpdateCard(),
       h('div', { class: 'card' },
         h('h3', {}, ic('shield', 16), 'LAN・ファイアウォール'),
         h('p', { class: 'desc' }, `同じLANの人が入れるように、Windowsのファイアウォールでポート(${ui.firewall && ui.firewall.port || '25565'})を開けます。管理者の確認画面が出ます。`),
@@ -1126,7 +1284,7 @@ function renderAppSettings() {
       h('div', { class: 'card' },
         h('h3', {}, ic('link', 16), 'ショートカット'),
         h('p', { class: 'desc' }, 'デスクトップとスタートメニューにショートカットを作り直します。'),
-        h('button', { class: 'btn small', onclick: makeShortcuts }, ic('link', 14), 'ショートカットを作る'))));
+        h('button', { class: 'btn small', onclick: makeShortcuts }, ic('link', 14), 'ショートカットを作る'))]]]));
 }
 
 // ===================== 初期設定画面 =====================
@@ -1692,6 +1850,13 @@ api.on('closing', () => {
 $('#btn-add').addEventListener('click', () => openAddServer());
 $('#btn-start-all').addEventListener('click', () => act(() => api.startAll(curPage())));
 $('#btn-stop-all').addEventListener('click', () => act(() => api.stopAll(curPage())));
+$('#btn-theme').addEventListener('click', () => {
+  const next = (window.mcsmLook ? mcsmLook.resolved : 'dark') === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  if (ui.view === 'settings') { for (const b of document.querySelectorAll('.theme-opt')) b.classList.toggle('on', b.querySelector('.theme-swatch').classList.contains(next)); }
+});
+try { window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => setTimeout(updateThemeButton, 50)); } catch { /* */ }
+updateThemeButton();
 $('#btn-open-base').addEventListener('click', () => api.openFolder());
 $('#btn-settings').addEventListener('click', () => { ui.view = 'settings'; renderSidebar(); renderMain(); });
 // 静的なボタンにもアイコンを入れる
