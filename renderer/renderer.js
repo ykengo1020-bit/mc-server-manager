@@ -1070,7 +1070,7 @@ function renderServerSettings(e) {
       h('p', { class: 'desc' }, 'ワールド・プラグイン・MOD・設定を含むフォルダがまるごと消えます。元に戻せません。'),
       h('button', { class: 'btn danger', onclick: () => confirmDelete(e) }, ic('trash', 14), '削除する')));
   }
-  return settingsLayout([[null, cards]]);
+  return h('div', { class: 'settings set-plain' }, cards);
 }
 
 // ===================== 設定の見やすいレイアウト =====================
@@ -1079,82 +1079,81 @@ function renderServerSettings(e) {
  * 設定カードを「左に目次・右に中身」で並べる。
  * groups: [[見出し, [カード…]], …]  見出しが null ならグループ名なし
  */
-function settingsLayout(groups, { search = true } = {}) {
-  const nav = h('nav', { class: 'set-nav' });
-  const body = h('div', { class: 'settings set-body' });
-  const links = [];
-  let n = 0;
-  for (const [label, cards] of groups) {
-    const list = cards.filter(Boolean);
-    if (!list.length) continue;
-    const sec = h('section', { class: 'set-group' });
-    if (label) {
-      sec.append(h('div', { class: 'set-group-title' }, label));
-      nav.append(h('div', { class: 'set-nav-group' }, label));
-    }
-    for (const card of list) {
-      const id = `set-${++n}`;
-      card.id = id;
-      card.classList.add('set-card');
-      const head = card.querySelector('h3');
-      const title = head ? head.textContent.replace(/\s*\(\d+\)$/, '').trim() : '';
-      const icon = head && head.querySelector('.ic');
-      const link = h('a', { class: 'set-link', href: '#', onclick: (ev) => {
-        ev.preventDefault();
-        card.scrollIntoView({ behavior: document.documentElement.dataset.motion === 'on' ? 'smooth' : 'auto', block: 'start' });
-        card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
-      } }, icon ? icon.cloneNode(true) : h('span', { class: 'set-dot' }), h('span', {}, title));
-      link.dataset.target = id;
-      links.push(link);
-      nav.append(link);
-      sec.append(card);
-    }
-    body.append(sec);
+/**
+ * アプリの設定: 左で種類を選ぶと、その種類の設定だけが右に出る。
+ * groups の中のカードを、見出し(h3)の文字で APP_PAGES に振り分ける。
+ */
+const APP_PAGES = [
+  { id: 'look', label: '外観', icon: 'sparkles', desc: '画面の色・言語・最初に開くページ', titles: ['外観', '言語 / Language', '最初に開くページ'] },
+  { id: 'behavior', label: '動作', icon: 'settings', desc: 'アプリを閉じたとき・起動したときの動き', titles: ['動作'] },
+  { id: 'newserver', label: '新しいサーバー', icon: 'memory', desc: 'サーバーを作るときに最初から入れておく値', titles: ['新しいサーバーの初期設定', '新しいサーバーの初期プロパティ'] },
+  { id: 'backup', label: 'バックアップ', icon: 'archive', desc: '自動バックアップと保存のしかた', titles: ['バックアップ'] },
+  { id: 'discord', label: 'Discord 通知', icon: 'bell', desc: 'Discordのチャンネルにお知らせを送る', titles: ['Discord 通知'] },
+  { id: 'remote', label: 'スマホ・連携', icon: 'phone', desc: 'スマホからの操作、CurseForge', titles: ['スマホから操作', 'CurseForge の API キー'] },
+  { id: 'network', label: 'ネットワーク', icon: 'shield', desc: 'LAN・ファイアウォール', titles: ['LAN・ファイアウォール'] },
+  { id: 'app', label: 'アプリ', icon: 'download', desc: '更新・使い方の案内・データの場所', titles: ['アプリの更新', '使い方の案内', 'データの場所', 'ショートカット'] },
+];
+ui.setPage = (() => { try { return localStorage.getItem('mcsm-set-page') || 'look'; } catch { return 'look'; } })();
+
+function settingsLayout(groups) {
+  const cards = [];
+  for (const [, list] of groups) for (const c of list) if (c) cards.push(c);
+  const titleOf = (c) => { const h3 = c.querySelector('h3'); return h3 ? h3.textContent.replace(/\s*\(\d+\)$/, '').trim() : ''; };
+  const pages = APP_PAGES.map((p) => ({ ...p, cards: [] }));
+  for (const c of cards) {
+    const t = titleOf(c);
+    const pg = pages.find((p) => p.titles.includes(t)) || pages[pages.length - 1];
+    c.classList.add('set-card');
+    pg.cards.push(c);
   }
-  let box = null;
-  if (search) {
-    const empty = h('div', { class: 'set-empty hidden' }, ic('search', 18), '見つかりませんでした');
-    const input = h('input', { type: 'search', placeholder: '設定を検索', oninput: () => {
-      const q = input.value.trim().toLowerCase();
-      let any = false;
-      for (const sec of body.querySelectorAll('.set-group')) {
-        let secAny = false;
-        for (const card of sec.querySelectorAll('.set-card')) {
-          const hit = !q || card.textContent.toLowerCase().includes(q) || [...card.querySelectorAll('input,select,option')].some((x) => (x.placeholder || x.value || x.textContent || '').toLowerCase().includes(q));
-          card.classList.toggle('hidden', !hit);
-          const link = links.find((l) => l.dataset.target === card.id);
-          if (link) link.classList.toggle('hidden', !hit);
-          if (hit) { secAny = true; any = true; }
-        }
-        sec.classList.toggle('hidden', !secAny);
-      }
-      for (const g of nav.querySelectorAll('.set-nav-group')) {
-        let el = g.nextElementSibling, vis = false;
-        while (el && !el.classList.contains('set-nav-group')) { if (!el.classList.contains('hidden')) vis = true; el = el.nextElementSibling; }
-        g.classList.toggle('hidden', !vis);
-      }
-      empty.classList.toggle('hidden', any);
-    } });
-    box = h('label', { class: 'set-search' }, ic('search', 15), input);
-    body.append(empty);
-  }
-  const wrap = h('div', { class: 'set-layout' }, h('div', { class: 'set-side' }, box, nav), body);
-  // 今見ているところを目次で光らせる
-  requestAnimationFrame(() => {
-    const sc = wrap.closest('.page, .tab-body');
-    if (!sc) return;
-    const spy = () => {
-      const top = sc.getBoundingClientRect().top + 90;
-      let cur = null;
-      for (const card of body.querySelectorAll('.set-card:not(.hidden)')) { if (card.getBoundingClientRect().top <= top) cur = card.id; }
-      if (!cur) { const f = body.querySelector('.set-card:not(.hidden)'); cur = f && f.id; }
-      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) { const all = body.querySelectorAll('.set-card:not(.hidden)'); if (all.length) cur = all[all.length - 1].id; }
-      for (const l of links) l.classList.toggle('on', l.dataset.target === cur);
-    };
-    sc.addEventListener('scroll', spy, { passive: true });
-    spy();
+  const shown = pages.filter((p) => p.cards.length);
+  if (!shown.some((p) => p.id === ui.setPage)) ui.setPage = shown[0].id;
+
+  const body = h('div', { class: 'sp-body settings' });
+  const nav = h('nav', { class: 'sp-nav' });
+  const input = h('input', { type: 'search', placeholder: '設定を検索' });
+
+  const links = shown.map((p) => {
+    const a = h('button', { class: 'sp-link', type: 'button', onclick: () => { input.value = ''; go(p.id); } }, ic(p.icon, 17), h('span', {}, p.label));
+    a.dataset.id = p.id;
+    return a;
   });
-  return wrap;
+  nav.append(...links);
+
+  function go(id, animate = true) {
+    ui.setPage = id;
+    try { localStorage.setItem('mcsm-set-page', id); } catch { /* */ }
+    const p = shown.find((x) => x.id === id);
+    for (const l of links) l.classList.toggle('on', l.dataset.id === id);
+    for (const c of cards) { c.classList.remove('hidden'); c.classList.toggle('same-title', titleOf(c) === p.label || (p.cards.length === 1 && p.id !== 'look')); }
+    body.replaceChildren(
+      h('div', { class: 'sp-head' }, h('h2', {}, p.label), h('p', {}, p.desc)),
+      ...p.cards);
+    if (animate) { body.classList.remove('sp-in'); void body.offsetWidth; body.classList.add('sp-in'); }
+    const sc = body.closest('.page'); if (sc) sc.scrollTop = 0;
+  }
+
+  // 検索: すべての種類から、文字が入っている設定だけを出す
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { go(ui.setPage, false); return; }
+    for (const c of cards) c.classList.remove('same-title');
+    for (const l of links) l.classList.remove('on');
+    const hits = [];
+    for (const p of shown) {
+      const found = p.cards.filter((c) => c.textContent.toLowerCase().includes(q) || [...c.querySelectorAll('input,select,option')].some((x) => (x.placeholder || x.value || x.textContent || '').toLowerCase().includes(q)));
+      if (found.length) hits.push(h('div', { class: 'sp-group' }, ic(p.icon, 14), p.label), ...found);
+    }
+    body.replaceChildren(h('div', { class: 'sp-head' }, h('h2', {}, `「${input.value.trim()}」の検索結果`)),
+      ...(hits.length ? hits : [h('div', { class: 'set-empty' }, ic('search', 18), '見つかりませんでした')]));
+  });
+
+  go(ui.setPage, false);
+  return h('div', { class: 'sp-layout' },
+    h('aside', { class: 'sp-side' },
+      h('div', { class: 'sp-title' }, h('h1', {}, 'アプリの設定'), h('p', { class: 'hint' }, `MC Server Manager v${ui.info.version}`)),
+      h('label', { class: 'set-search' }, ic('search', 15), input), nav),
+    body);
 }
 
 /** ライト/ダークの切り替えと保存 */
@@ -1362,7 +1361,6 @@ function renderBehaviorCard() {
 function renderAppSettings() {
   const key = h('input', { type: 'password', placeholder: ui.data.settings.curseforgeKey ? '設定済み (変更するときだけ入力)' : 'CurseForge の API キー' });
   return h('div', { class: 'page' },
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'アプリの設定'), h('p', { class: 'hint' }, `MC Server Manager v${ui.info.version}`))),
     settingsLayout([['基本', [
       renderLookCard(),
       h('div', { class: 'card' },
