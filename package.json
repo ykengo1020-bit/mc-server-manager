@@ -1,7 +1,7 @@
 {
   "name": "mc-server-manager",
   "productName": "MC Server Manager",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "description": "ハブ鯖とMOD/プラグインサーバーをまとめて管理するデスクトップアプリ",
   "main": "main.js",
   "scripts": {

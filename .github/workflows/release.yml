@@ -34,6 +34,9 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
+      - name: インストーラーを作る道具 (NSIS) を入れる
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+
       - name: exeのアイコンを書きかえる道具を入れる
         run: cd tools && npm init -y >/dev/null && npm i --no-fund --no-audit resedit@2 pe-library@1
 
@@ -48,7 +51,7 @@ jobs:
           NOTES=notes.md
           if [ -f "docs/release-notes/$TAG.md" ]; then cp "docs/release-notes/$TAG.md" "$NOTES"; else echo "MC Server Manager $TAG" > "$NOTES"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/*.zip release/app.asar --clobber
+            gh release upload "$TAG" release/*.zip release/*.exe release/app.asar --clobber
           else
-            gh release create "$TAG" release/*.zip release/app.asar --title "MC Server Manager $TAG" --notes-file "$NOTES"
+            gh release create "$TAG" release/*.zip release/*.exe release/app.asar --title "MC Server Manager $TAG" --notes-file "$NOTES"
           fi

@@ -25,5 +25,12 @@ fi
 cp "$OUT/app.asar" "$OUT/MC Server Manager/resources/app.asar"
 cp renderer/assets/icon.ico "$OUT/MC Server Manager/icon.ico"
 (cd "$OUT" && zip -qr -9 "MC-Server-Manager-v$VERSION-win-x64.zip" "MC Server Manager")
+# インストーラーとポータブル版 (makensis があるときだけ)
+if command -v makensis >/dev/null 2>&1; then
+  ICON="$PWD/renderer/assets/icon.ico"
+  SRC="$PWD/$OUT/MC Server Manager"
+  makensis -V2 -DVERSION="$VERSION" -DSRCDIR="$SRC" -DICON="$ICON" -DOUTFILE="$PWD/$OUT/MC-Server-Manager-v$VERSION-Setup.exe" scripts/installer.nsi
+  makensis -V2 -DVERSION="$VERSION" -DSRCDIR="$SRC" -DICON="$ICON" -DOUTFILE="$PWD/$OUT/MC-Server-Manager-v$VERSION-Portable.exe" scripts/portable.nsi
+fi
 rm -rf "$OUT/src-app"
-echo "done: $OUT/app.asar, $OUT/MC-Server-Manager-v$VERSION-win-x64.zip"
+echo "done:"; ls -l "$OUT"/*.zip "$OUT"/*.exe "$OUT"/app.asar 2>/dev/null

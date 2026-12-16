@@ -348,22 +348,93 @@ async function checkAppUpdate() {
     const running = ui.data.servers.filter((s) => s.status !== 'stopped').length + (ui.data.proxy && ui.data.proxy.status !== 'stopped' ? 1 : 0);
     const ok = await confirmBox({ title: `v${u.version} に更新しますか？`, icon: 'download', okLabel: '再起動して更新',
       body: h('p', { class: 'hint' }, `${running ? `動いているサーバー(${running}個)は保存して止めます。` : ''}アプリを閉じて、新しいバージョンで自動で開き直します。`) });
-    if (ok) act(() => api.applyAppUpdate());
+    if (ok) { showUpdateOverlay(u.version); setUpdateStep('prepare'); try { await api.applyAppUpdate(); } catch (err) { $('#update-overlay')?.remove(); toast(cleanError(err), true); } }
   };
 }
 setTimeout(checkAppUpdate, 2500);
 try { api.on('app-update', () => checkAppUpdate()); } catch { /* */ }
-// 新しい版をダウンロードしている間も左下に出しておく
+
+// ---- ダウンロード中: 左下に進み具合のバーを出す ----
+function updateChipLoading(v, got, total) {
+  if (ui.appUpdate) return;
+  let chip = $('#update-chip');
+  if (!chip) { chip = h('div', { id: 'update-chip' }); $('#sidebar').insertBefore(chip, $('.sidebar-footer')); }
+  chip.classList.add('loading');
+  chip.onclick = null;
+  const pct = total ? Math.min(100, Math.round((got / total) * 100)) : null;
+  const mb = (n) => (n / 1048576).toFixed(1);
+  let bar = chip.querySelector('.uc-bar i');
+  if (!bar) {
+    chip.replaceChildren(ic('download', 15),
+      h('div', { class: 'tc-text' }, h('div', { class: 'tc-title' }, `新しいバージョン v${v}`), h('div', { class: 'tc-sub' }, 'ダウンロード中…'),
+        h('div', { class: 'uc-bar' + (pct == null ? ' indet' : '') }, h('i'))));
+    bar = chip.querySelector('.uc-bar i');
+  }
+  if (pct != null) {
+    chip.querySelector('.uc-bar').classList.remove('indet');
+    bar.style.width = pct + '%';
+    chip.querySelector('.tc-sub').textContent = `${pct}%（${mb(got)} / ${mb(total)} MB）`;
+  }
+}
 try {
-  api.on('app-update-downloading', (v) => {
-    if (ui.appUpdate) return;
-    let chip = $('#update-chip');
-    if (!chip) { chip = h('div', { id: 'update-chip', class: 'loading' }); $('#sidebar').insertBefore(chip, $('.sidebar-footer')); }
-    chip.onclick = null;
-    chip.replaceChildren(h('span', { class: 'spinner sm' }), h('div', { class: 'tc-text' }, h('div', { class: 'tc-title' }, `新しいバージョン v${v}`), h('div', { class: 'tc-sub' }, 'ダウンロード中…')));
-  });
-  api.on('app-update-failed', () => checkAppUpdate());
+  api.on('app-update-downloading', (v) => updateChipLoading(v, 0, 0));
+  api.on('app-update-progress', (p) => updateChipLoading(p.version, p.got, p.total));
+  api.on('app-update-failed', () => { const c = $('#update-chip'); if (c && c.classList.contains('loading')) c.remove(); checkAppUpdate(); });
 } catch { /* */ }
+
+// ---- 更新ボタンを押したあと: 画面いっぱいの「更新しています」 ----
+function showUpdateOverlay(version) {
+  let ov = $('#update-overlay');
+  if (!ov) {
+    ov = h('div', { id: 'update-overlay', role: 'dialog', 'aria-live': 'polite' },
+      h('div', { class: 'uo-box' },
+        h('img', { class: 'uo-icon', src: 'assets/logo.png', alt: '' }),
+        h('div', { class: 'uo-title' }, `v${version} に更新しています`),
+        h('div', { class: 'uo-bar' }, h('i')),
+        h('ol', { class: 'uo-steps' },
+          h('li', { 'data-step': 'prepare' }, '準備'),
+          h('li', { 'data-step': 'stopping' }, 'サーバーを保存して止める'),
+          h('li', { 'data-step': 'swap' }, '新しいバージョンに入れ替える'),
+          h('li', { 'data-step': 'restart' }, '自動で開き直す')),
+        h('p', { class: 'uo-hint' }, 'このまま待ってください。数秒〜数十秒で新しいバージョンが開きます。')));
+    document.body.append(ov);
+    requestAnimationFrame(() => ov.classList.add('show'));
+  }
+  return ov;
+}
+function setUpdateStep(step) {
+  const ov = $('#update-overlay');
+  if (!ov) return;
+  const order = ['prepare', 'stopping', 'swap', 'restart'];
+  const n = order.indexOf(step);
+  ov.querySelectorAll('.uo-steps li').forEach((li, i) => { li.classList.toggle('done', i < n); li.classList.toggle('now', i === n); });
+  ov.querySelector('.uo-bar i').style.width = `${Math.round(((n + 1) / order.length) * 100)}%`;
+}
+try {
+  api.on('app-update-applying', (p) => {
+    showUpdateOverlay(p.version);
+    setUpdateStep(p.step);
+    if (p.step === 'stopping') setTimeout(() => setUpdateStep('swap'), p.running ? 2500 : 700);
+  });
+  api.on('closing', () => { if ($('#update-overlay')) setUpdateStep('restart'); });
+} catch { /* */ }
+
+// ---- 更新したあと最初に開いたとき ----
+setTimeout(async () => {
+  let r = null;
+  try { r = await api.appUpdateResult(); } catch { /* */ }
+  if (!r) return;
+  if (!r.ok) { toast('更新できませんでした。もう一度左下のボタンから試してください', true); return; }
+  const card = h('div', { id: 'updated-banner' },
+    h('div', { class: 'ub-spark' }, ic('sparkles', 18)),
+    h('div', { class: 'tc-text' }, h('div', { class: 'tc-title' }, `v${r.to} に更新しました`), h('div', { class: 'tc-sub' }, `v${r.from} から更新しました。新しい機能は「更新内容」で見られます。`)),
+    h('button', { class: 'btn small', onclick: () => api.openUrl(`https://github.com/ykengo1020-bit/mc-server-manager/releases/tag/v${r.to}`) }, '更新内容'),
+    h('button', { class: 'btn small ghost icon-only', 'aria-label': '閉じる', onclick: () => close() }, ic('x', 14)));
+  const close = () => { card.classList.remove('show'); setTimeout(() => card.remove(), 400); };
+  document.body.append(card);
+  requestAnimationFrame(() => card.classList.add('show'));
+  setTimeout(close, 12000);
+}, 1200);
 
 function renderAppUpdateCard() {
   const st = (ui.data && ui.data.settings) || {};
