@@ -10,12 +10,26 @@ function fmtUptime(ms) {
 }
 
 /** はい/いいえの確認 */
-function confirmBox({ title, body, okLabel = 'OK', danger = false, icon = 'alert' }) {
+function confirmBox({ title, body, okLabel = 'OK', danger = false, icon = 'alert', item = null }) {
   return new Promise((resolve) => {
     let close;
-    const ok = h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => { close(); resolve(true); } }, okLabel);
-    close = openModal(h('div', { class: 'modal' }, h('h2', {}, ic(icon, 18), title), ...[].concat(body || []),
-      h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => { close(); resolve(false); } }, 'キャンセル'), ok)));
+    const done = (v) => { modal.classList.add('closing'); setTimeout(() => { close(); resolve(v); }, 140); };
+    const ok = h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => done(true) }, danger ? ic(icon === 'alert' ? 'trash' : icon, 14) : null, okLabel);
+    const cancel = h('button', { class: 'btn ghost', onclick: () => done(false) }, 'キャンセル');
+    const modal = h('div', { class: `modal confirm ${danger ? 'danger' : ''}` },
+      h('div', { class: 'cf-icon' }, ic(icon, 24)),
+      h('h2', {}, title),
+      item ? h('div', { class: 'cf-item' }, item) : null,
+      ...[].concat(body || []),
+      h('div', { class: 'footer' }, cancel, ok));
+    close = openModal(modal);
+    const onKey = (ev) => {
+      if (!modal.isConnected) { document.removeEventListener('keydown', onKey, true); return; }
+      if (ev.key === 'Escape') { ev.preventDefault(); done(false); }
+      if (ev.key === 'Enter') { ev.preventDefault(); done(true); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    setTimeout(() => (danger ? cancel : ok).focus(), 30);
   });
 }
 

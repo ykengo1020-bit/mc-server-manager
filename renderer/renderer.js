@@ -418,6 +418,8 @@ function renderMain() {
 
 /** 入力中の内容を消さないように、ヘッダーや一覧だけ更新する */
 function softRender() {
+  // 保存していない入力があるときは、画面全体は作り直さない(入力が消えないように)
+  const renderMain = () => (unsaved.count() ? null : window.renderMain());
   if (needsModeChoice() || ui.view === 'settings') return renderMain();
   if (ui.view === 'grid' && curPage() === 'hub' && !hasNetwork()) return renderMain();
   if (ui.view === 'grid' && !$('#grid')) return renderMain();
@@ -905,7 +907,7 @@ function renderAddonInstalled(e, body, word, isMod) {
   const updAll = h('button', { class: 'btn small primary hidden', onclick: () => runTask('アップデート中', async () => {
     for (const f of Object.keys(updates)) await api.addonUpdate(e.id, f);
     updates = {};
-  }).then(load) }, ic('update', 14), 'すべて更新');
+  }, { kind: 'addon' }).then(load) }, ic('update', 14), 'すべて更新');
 
   const load = async () => {
     let items;
@@ -923,11 +925,24 @@ function renderAddonInstalled(e, body, word, isMod) {
         h('div', { class: 'a-text' },
           h('div', { class: 'a-title' }, it.title, sourceBadge(it.source)),
           h('div', { class: 'a-sub' }, it.version ? `v${it.version} · ` : '', it.file, ` · ${(it.size / 1048576).toFixed(1)} MB`)),
-        upd ? h('button', { class: 'btn small primary', onclick: () => runTask(`${it.title} を更新中`, () => api.addonUpdate(e.id, it.file)).then(() => { delete updates[it.file]; load(); }) }, ic('update', 14), `v${upd.version} に更新`) : null,
+        upd ? h('button', { class: 'btn small primary', onclick: () => runTask(`${it.title} を更新中`, () => api.addonUpdate(e.id, it.file), { kind: 'addon' }).then(() => { delete updates[it.file]; load(); }) }, ic('update', 14), `v${upd.version} に更新`) : null,
         switchEl(it.enabled, async (on) => { try { await api.addonSetEnabled(e.id, it.file, on); load(); } catch (err) { toast(cleanError(err), true); } }),
-        h('button', { class: 'btn ghost small icon-only', title: '削除', onclick: async () => {
-          if (!confirm(`「${it.title}」を削除しますか？`)) return;
-          try { await api.addonRemove(e.id, it.file); toast('削除しました'); load(); } catch (err) { toast(cleanError(err), true); }
+        h('button', { class: 'btn ghost small icon-only a-del', title: '削除', onclick: async (ev) => {
+          const row = ev.currentTarget.closest('.a-row');
+          const ok = await confirmBox({
+            title: `この${word}を削除しますか？`,
+            icon: 'trash', danger: true, okLabel: '削除する',
+            item: [addonIcon(it.icon), h('div', { class: 'cf-item-text' }, h('div', { class: 'cf-item-title' }, it.title), h('div', { class: 'hint' }, `${it.file} ・ ${(it.size / 1048576).toFixed(1)} MB`))],
+            body: h('p', { class: 'hint' }, `サーバーの${isMod ? ' mods' : ' plugins'} フォルダからファイルを消します。あとで同じ${word}を「${word}を探す」から入れ直せます。`),
+          });
+          if (!ok) return;
+          row.classList.add('removing');
+          try {
+            await api.addonRemove(e.id, it.file);
+            await new Promise((r) => setTimeout(r, 320));
+            toast(`「${it.title}」を削除しました`);
+            load();
+          } catch (err) { row.classList.remove('removing'); toast(cleanError(err), true); }
         } }, ic('trash', 15)));
     }));
   };
@@ -953,10 +968,13 @@ function renderAddonBrowse(e, body, word) {
     const done = installedIds.has(`${hit.source}:${hit.id}`);
     const btn = h('button', { class: `btn small ${done ? '' : 'primary'}`, disabled: done, onclick: async (ev) => {
       ev.stopPropagation();
-      await runTask(`${hit.title} を導入中`, () => api.addonInstall(e.id, { source: hit.source, id: hit.id }));
-      installedIds.add(`${hit.source}:${hit.id}`);
       btn.disabled = true;
       btn.className = 'btn small';
+      btn.replaceChildren(h('div', { class: 'spinner sm' }), '導入中…');
+      const ok = await runTask(`${hit.title} を導入中`, () => api.addonInstall(e.id, { source: hit.source, id: hit.id }), { kind: 'addon' });
+      if (!btn.isConnected) return;
+      if (!ok) { btn.disabled = false; btn.className = 'btn small primary'; btn.replaceChildren(ic('download', 14), '導入'); return; }
+      installedIds.add(`${hit.source}:${hit.id}`);
       btn.replaceChildren(ic('check', 14), '導入済み');
     } }, done ? [ic('check', 14), '導入済み'] : [ic('download', 14), '導入']);
     return h('div', { class: 'card a-card' },
@@ -1613,11 +1631,24 @@ function nameFields({ display = '', id = '' } = {}) {
     if (v !== idInput.value) idInput.value = v;
     err.textContent = '';
   });
+  // 何も入れなかったときの名前: server-1 / 表示名「server (1)」(使われていたら番号を増やす)
+  const nextDefault = () => {
+    for (let i = 1; ; i++) if (!findEntry(`server-${i}`)) return { id: `server-${i}`, display: `server (${i})` };
+  };
+  const def = nextDefault();
+  if (!display) displayInput.placeholder = `空欄なら「${def.display}」`;
+  if (!id) idInput.placeholder = `空欄なら「${def.id}」`;
   const validate = () => {
-    const n = idInput.value.trim();
-    if (!/^[a-z0-9_-]{1,32}$/.test(n)) { err.textContent = 'サーバー名を入力してください（半角の英小文字・数字・「-」「_」）'; idInput.focus(); return null; }
+    let n = idInput.value.trim();
+    let dn = displayInput.value.trim();
+    if (!n) {
+      const d = nextDefault();
+      n = d.id;
+      if (!dn) dn = d.display;
+    }
+    if (!/^[a-z0-9_-]{1,32}$/.test(n)) { err.textContent = 'サーバー名は半角の英小文字・数字・「-」「_」で入れてください'; idInput.focus(); return null; }
     if (findEntry(n) || n === PROXY_ID) { err.textContent = `サーバー名「${n}」はすでに使われています`; idInput.focus(); return null; }
-    return { id: n, displayName: displayInput.value.trim() };
+    return { id: n, displayName: dn };
   };
   const el = [
     h('div', { class: 'field' }, h('label', {}, '表示名', h('small', {}, 'アプリの中で表示される名前。日本語OK・空欄ならサーバー名')), displayInput),
@@ -1832,85 +1863,126 @@ function confirmDelete(e) {
 }
 
 /**
- * 時間のかかる作業(サーバー作成など)。
- * 「バックグラウンドで続ける」で閉じても裏で続き、左下の表示からいつでも開き直せる。
- * 成功したら自動で閉じる。失敗したときだけ画面を出したままにする。
+ * 時間のかかる作業(サーバー作成・MODの導入など)。
+ * 最初からバックグラウンドで進めて、左下の「作業」欄に進み具合を出す。押すと詳しいログが開く。
+ * いくつも同時に進められる。成功したら少しして消える。失敗したら赤く残る。
  */
-async function runTask(title, fn) {
-  const log = h('div', { class: 'task-log' });
-  const spinner = h('div', { class: 'spinner' });
-  const bgBtn = h('button', { class: 'btn' }, ic('minimize', 14), 'バックグラウンドで続ける');
-  const closeBtn = h('button', { class: 'btn primary', style: 'display:none' }, '閉じる');
-  const heading = h('h2', {}, spinner, title);
-  const modal = h('div', { class: 'modal' }, heading, log,
-    h('div', { class: 'footer' }, h('span', { class: 'hint', style: 'margin-right:auto' }, '閉じても作業は続きます'), bgBtn, closeBtn));
-  const task = { title, log, modal, close: null, hidden: false, last: '', state: 'running' };
-  const show = () => {
-    if (task.close) return;
-    task.hidden = false;
-    task.close = openModal(modal);
-    renderTaskChip();
-    log.scrollTop = log.scrollHeight;
-  };
-  const hide = () => {
-    if (task.close) { task.close(); task.close = null; }
-    task.hidden = true;
-    renderTaskChip();
-  };
-  task.show = show;
-  ui.task = task;
-  bgBtn.addEventListener('click', hide);
-  closeBtn.addEventListener('click', () => { hide(); ui.task = ui.task === task ? null : ui.task; renderTaskChip(); });
-  show();
+let taskSeq = 0;
+ui.tasks = [];
+async function runTask(title, fn, opts = {}) {
+  const task = { id: ++taskSeq, title, kind: opts.kind || 'main', state: 'running', last: '', lines: [], pct: null, started: Date.now(), modal: null };
+  ui.tasks.push(task);
+  ui.task = task; // 互換のため(いちばん新しい作業)
+  renderTaskDock();
   let ok = false;
   try {
     await fn();
     ok = true;
     task.state = 'ok';
-    if (task.close) { task.close(); task.close = null; }
-    if (ui.task === task) ui.task = null;
+    task.last = '完了しました';
     toast(`${title} — 完了しました`);
+    setTimeout(() => { removeTask(task); }, 4500);
   } catch (e) {
     task.state = 'error';
-    spinner.replaceWith(h('span', { class: 'res ng' }, ic('x', 18)));
-    log.append(h('div', { class: 'err' }, 'エラー: ' + cleanError(e)));
-    bgBtn.style.display = 'none';
-    closeBtn.style.display = '';
-    modal.querySelector('.footer .hint').textContent = '';
-    show(); // 失敗は見えるように開き直す
+    task.error = cleanError(e);
+    task.last = 'エラー — 押して確認';
+    toast(`${title} — ${task.error}`, true);
   } finally {
-    renderTaskChip();
-    await refresh(true);
+    if (ui.task === task) ui.task = ui.tasks.find((t) => t.state === 'running') || null;
+    renderTaskDock();
+    updateTaskModal(task);
+    // MODの導入などは、今見ている画面(検索結果など)を作り直さない
+    await refresh(task.kind !== 'addon' && !opts.soft);
   }
   return ok;
 }
-
-/** 左下の「作業中」表示 */
-function renderTaskChip() {
-  let chip = $('#task-chip');
-  const t = ui.task;
-  if (!t || !t.hidden || t.state === 'ok') { if (chip) chip.remove(); return; }
-  if (!chip) {
-    chip = h('div', { id: 'task-chip', onclick: () => ui.task && ui.task.show() });
-    $('#sidebar').insertBefore(chip, $('.sidebar-footer'));
-  }
-  chip.className = t.state === 'error' ? 'error' : '';
-  chip.replaceChildren(
-    t.state === 'error' ? ic('x', 15) : h('div', { class: 'spinner sm' }),
-    h('div', { class: 'tc-text' }, h('div', { class: 'tc-title' }, t.title), h('div', { class: 'tc-sub' }, t.state === 'error' ? 'エラー — 押して確認' : (t.last || '作業中…'))));
+function removeTask(task) {
+  const card = document.querySelector(`.tk[data-id="${task.id}"]`);
+  const done = () => { ui.tasks = ui.tasks.filter((t) => t !== task); renderTaskDock(); };
+  if (card) { card.classList.add('leaving'); setTimeout(done, 300); } else done();
 }
 
-function taskMessage(msg) {
-  if (!ui.task) return;
-  ui.task.last = msg;
-  if (ui.task.hidden) { const sub = $('#task-chip .tc-sub'); if (sub) sub.textContent = msg; }
-  const log = ui.task.log;
-  const last = log.lastElementChild;
-  const key = (s) => (/^(.+?): [\d.]+ (?:MB|\/)/.exec(s) || [])[1];
-  if (last && key(msg) && key(last.textContent) === key(msg)) last.textContent = msg;
-  else log.append(h('div', {}, msg));
+/** 左下の「作業」欄 */
+function renderTaskDock() {
+  $('#task-chip')?.remove();
+  let dock = $('#task-dock');
+  if (!ui.tasks.length) { if (dock) dock.remove(); return; }
+  if (!dock) {
+    dock = h('div', { id: 'task-dock' });
+    $('#sidebar').insertBefore(dock, $('.sidebar-footer'));
+  }
+  const running = ui.tasks.filter((t) => t.state === 'running').length;
+  const cards = ui.tasks.map((t) => {
+    let card = dock.querySelector(`.tk[data-id="${t.id}"]`);
+    if (!card) {
+      card = h('div', { class: 'tk', 'data-id': t.id, role: 'button', tabindex: 0, title: '押すと詳しい内容を見られます', onclick: () => openTaskModal(t) },
+        h('div', { class: 'tk-ic' }), h('div', { class: 'tc-text' }, h('div', { class: 'tc-title' }), h('div', { class: 'tc-sub' }), h('div', { class: 'uc-bar indet' }, h('i'))),
+        h('button', { class: 'tk-x', 'aria-label': '閉じる', onclick: (ev) => { ev.stopPropagation(); removeTask(t); } }, ic('x', 12)));
+    }
+    card.className = `tk ${t.state}`;
+    const icEl = card.querySelector('.tk-ic');
+    const want = t.state;
+    if (icEl.dataset.s !== want) {
+      icEl.dataset.s = want;
+      icEl.replaceChildren(want === 'running' ? h('div', { class: 'spinner sm' }) : ic(want === 'ok' ? 'check' : 'x', 15));
+    }
+    card.querySelector('.tc-title').textContent = t.title;
+    card.querySelector('.tc-sub').textContent = t.last || '準備しています…';
+    const bar = card.querySelector('.uc-bar');
+    bar.style.display = t.state === 'running' ? '' : 'none';
+    bar.classList.toggle('indet', t.pct == null);
+    bar.querySelector('i').style.width = t.pct == null ? '' : `${t.pct}%`;
+    return card;
+  });
+  const head = dock.querySelector('.td-head') || h('div', { class: 'td-head' });
+  head.textContent = running ? `作業中 (${running})` : '作業';
+  dock.replaceChildren(head, ...cards);
+}
+
+/** 作業の詳しいログ */
+function openTaskModal(t) {
+  if (t.modal) return;
+  const log = h('div', { class: 'task-log' }, ...t.lines.map((l) => h('div', {}, l)));
+  const heading = h('h2', {});
+  const modal = h('div', { class: 'modal' }, heading, log,
+    h('div', { class: 'footer' }, h('span', { class: 'hint', style: 'margin-right:auto' }, '閉じても作業は続きます'),
+      h('button', { class: 'btn primary', onclick: () => close() }, '閉じる')));
+  const closeModal = openModal(modal);
+  const close = () => { closeModal(); t.modal = null; };
+  t.modal = { modal, log, heading, close };
+  updateTaskModal(t);
   log.scrollTop = log.scrollHeight;
 }
+function updateTaskModal(t) {
+  if (!t.modal) return;
+  const { heading, log } = t.modal;
+  heading.replaceChildren(t.state === 'running' ? h('div', { class: 'spinner' }) : h('span', { class: `res ${t.state === 'ok' ? 'ok' : 'ng'}` }, ic(t.state === 'ok' ? 'check' : 'x', 18)), t.title);
+  if (t.state === 'error' && !log.querySelector('.err')) log.append(h('div', { class: 'err' }, 'エラー: ' + t.error));
+}
+
+function taskMessage(raw) {
+  const isAddon = raw && typeof raw === 'object';
+  const msg = isAddon ? raw.msg : raw;
+  const running = ui.tasks.filter((t) => t.state === 'running');
+  if (!running.length) return;
+  const t = [...running].reverse().find((x) => (isAddon ? x.kind === 'addon' : x.kind !== 'addon')) || running[running.length - 1];
+  t.last = msg;
+  const m = /([\d.]+) MB \/ ([\d.]+) MB/.exec(msg);
+  t.pct = m ? Math.min(100, Math.round((parseFloat(m[1]) / parseFloat(m[2])) * 100)) : null;
+  const key = (s) => (/^(.+?): [\d.]+ (?:MB|\/)/.exec(s) || [])[1];
+  if (t.lines.length && key(msg) && key(t.lines[t.lines.length - 1]) === key(msg)) t.lines[t.lines.length - 1] = msg;
+  else t.lines.push(msg);
+  if (t.lines.length > 800) t.lines.splice(0, t.lines.length - 800);
+  if (t.modal) {
+    const log = t.modal.log;
+    const last = log.lastElementChild;
+    if (last && key(msg) && key(last.textContent) === key(msg)) last.textContent = msg;
+    else log.append(h('div', {}, msg));
+    log.scrollTop = log.scrollHeight;
+  }
+  renderTaskDock();
+}
+function renderTaskChip() { renderTaskDock(); }
 
 let toastTimer;
 function toast(msg, isError) {
@@ -1930,7 +2002,8 @@ async function act(fn, successMsg, full) {
   } catch (e) {
     toast(cleanError(e), true);
   }
-  await refresh(full || (ui.view === 'server' && ui.tab === 'settings'));
+  // ほかにまだ保存していない入力があるときは、画面全体を作り直さない(入力が消えないように)
+  await refresh((full || (ui.view === 'server' && ui.tab === 'settings')) && unsaved.count() <= 1);
 }
 
 // ===================== ファイアウォール・ショートカット =====================
@@ -1970,7 +2043,7 @@ api.on('status', (id, status) => {
   softRender();
   // 起動した時刻・失敗の原因は少しあとで決まるので、取り直す
   if (status === 'running' || status === 'stopped') {
-    setTimeout(async () => { try { ui.data = await api.state(); renderSidebar(); if (!ui.task) softRender(); loadLivePlayers(); } catch { /* */ } }, 400);
+    setTimeout(async () => { try { ui.data = await api.state(); renderSidebar(); softRender(); loadLivePlayers(); } catch { /* */ } }, 400);
   }
 });
 let changedTimer;
@@ -1979,7 +2052,7 @@ api.on('changed', () => {
   changedTimer = setTimeout(async () => {
     ui.data = await api.state();
     renderSidebar();
-    if (!ui.task) softRender();
+    softRender();
   }, 150);
 });
 api.on('closing', () => {

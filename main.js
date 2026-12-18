@@ -11,6 +11,7 @@ const { spawn } = require('child_process');
 const { download } = require('./src/net');
 const providers = require('./src/providers');
 const i18n = require('./renderer/i18n.js');
+const APP_VERSION = require('./package.json').version;
 /** 画面の言語: 設定の lang (ja / en)。自動ならWindowsの言語が日本語かどうかで決める */
 function currentLang() {
   const l = manager && manager.settings && manager.settings().lang;
@@ -38,6 +39,7 @@ function applyNativeTheme() {
 ipcMain.on('mcsm-look', (e) => { e.returnValue = currentLook(); });
 
 let win = null;
+const startHidden = false;
 let manager = null;
 let closing = false;
 
@@ -71,6 +73,7 @@ function createWindow() {
     minHeight: 620,
     backgroundColor: (() => { try { applyNativeTheme(); const { nativeTheme } = require('electron'); return nativeTheme.shouldUseDarkColors ? '#16181c' : '#f3f5f9'; } catch { return '#16181c'; } })(),
     title: 'MC Server Manager',
+    show: false,
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'renderer', 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png'),
     webPreferences: {
@@ -80,6 +83,8 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.once('ready-to-show', () => { if (!startHidden) win.show(); });
+  setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible() && !startHidden) win.show(); }, 8000);
   win.webContents.on('console-message', (_e, level, message, line, source) => {
     if (level >= 3) crashLog(`[renderer error] ${message} (${source}:${line})`);
   });
@@ -113,28 +118,29 @@ function createWindow() {
 }
 
 // ---------- アプリ自体の更新 ----------
-// 新しい版は resources\app.asar.new に置かれる(アプリを開いたままでも置ける)。再起動のときに入れ替える
-function newAsarPath() {
-  return path.join(process.resourcesPath, 'app.asar.new');
-}
+// 新しい版は %APPDATA%\MC Server Manager\versions\app-X.Y.Z.asar に別のファイルとしてダウンロードする。
+// 再起動すると boot.js がいちばん新しい版を読み込む(起動画面つき)。動いているファイルは入れ替えない。
+const ofs = require('original-fs');
+const BOOT = global.MCSM_BOOT || {};
+const versionsDir = () => path.join(app.getPath('userData'), 'versions');
 /** asarの中の package.json から version を読む */
 function asarVersion(file) {
-  const fd = fs.openSync(file, 'r');
+  const fd = ofs.openSync(file, 'r');
   try {
     const head = Buffer.alloc(16);
-    fs.readSync(fd, head, 0, 16, 0);
+    ofs.readSync(fd, head, 0, 16, 0);
     const headerSize = head.readUInt32LE(4);
     const jsonLen = head.readUInt32LE(12);
     const json = Buffer.alloc(jsonLen);
-    fs.readSync(fd, json, 0, jsonLen, 16);
+    ofs.readSync(fd, json, 0, jsonLen, 16);
     const header = JSON.parse(json.toString('utf8'));
     const pj = header.files && header.files['package.json'];
     if (!pj) return null;
     const buf = Buffer.alloc(Number(pj.size));
-    fs.readSync(fd, buf, 0, buf.length, 8 + headerSize + Number(pj.offset));
+    ofs.readSync(fd, buf, 0, buf.length, 8 + headerSize + Number(pj.offset));
     return JSON.parse(buf.toString('utf8')).version || null;
   } finally {
-    fs.closeSync(fd);
+    ofs.closeSync(fd);
   }
 }
 const cmpVersion = (a, b) => {
@@ -143,36 +149,22 @@ const cmpVersion = (a, b) => {
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
   return 0;
 };
-/** 前回の入れ替え結果 (%TEMP%\\mcsm-update.log) を記録に写して消す。成功していたら画面に「更新しました」を出す */
-let lastUpdateResult = null;
-function collectUpdateLog() {
-  try {
-    const f = path.join(app.getPath('temp'), 'mcsm-update.log');
-    if (!fs.existsSync(f)) return;
-    for (const line of fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean)) {
-      crashLog('[update-script] ' + line.trim());
-      const m = /\bok (\S+) -> (\S+)/.exec(line);
-      if (m) lastUpdateResult = { ok: true, from: m[1], to: m[2] };
-      if (/\bfailed\b/.test(line)) lastUpdateResult = { ok: false };
-    }
-    if (lastUpdateResult && lastUpdateResult.ok && lastUpdateResult.to !== app.getVersion()) lastUpdateResult = null;
-    fs.rmSync(f, { force: true });
-  } catch {}
-}
+/** ダウンロードずみで、まだ使っていない新しい版 */
 function pendingUpdate() {
   try {
-    const f = newAsarPath();
-    if (!app.isPackaged && !fs.existsSync(f)) return null;
-    if (!fs.existsSync(f)) return null;
-    const v = asarVersion(f);
-    if (!v || cmpVersion(v, app.getVersion()) <= 0) return null;
-    return { version: v, current: app.getVersion() };
-  } catch (err) {
-    crashLog('[update] ' + err.message);
-    return null;
-  }
+    let best = null;
+    for (const f of ofs.readdirSync(versionsDir())) {
+      const m = /^app-(\d+\.\d+\.\d+)\.asar$/.exec(f);
+      if (!m || ofs.existsSync(path.join(versionsDir(), `app-${m[1]}.bad`))) continue;
+      if (cmpVersion(m[1], APP_VERSION) > 0 && (!best || cmpVersion(m[1], best) > 0)) best = m[1];
+    }
+    return best ? { version: best, current: APP_VERSION } : null;
+  } catch { return null; }
 }
-// GitHubのリリースから新しい版を探して、app.asar.new としてダウンロードしておく
+/** 起動画面で更新したとき、最初の1回だけ「更新しました」を出す */
+let lastUpdateResult = BOOT.updatedFrom ? { ok: true, from: BOOT.updatedFrom, to: APP_VERSION } : null;
+
+// GitHubのリリースから新しい版を探して、versions フォルダにダウンロードしておく
 const UPDATE_REPO = 'ykengo1020-bit/mc-server-manager';
 let updateChecking = null;
 function checkGithubUpdate(manual) {
@@ -185,13 +177,14 @@ function checkGithubUpdate(manual) {
       if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
       const rel = await res.json();
       const version = String(rel.tag_name || '').replace(/^v/, '');
-      if (!version || cmpVersion(version, app.getVersion()) <= 0) return { status: 'latest', version: app.getVersion() };
+      if (!version || cmpVersion(version, APP_VERSION) <= 0) return { status: 'latest', version: APP_VERSION };
       const pending = pendingUpdate();
       if (pending && cmpVersion(pending.version, version) >= 0) return { status: 'ready', version: pending.version };
       const asset = (rel.assets || []).find((a) => a.name === 'app.asar');
-      if (!asset) return { status: 'latest', version: app.getVersion() };
+      if (!asset) return { status: 'latest', version: APP_VERSION };
       const sha256 = /^sha256:([0-9a-f]{64})$/.exec(asset.digest || '');
-      const tmp = path.join(process.resourcesPath, 'app.asar.download');
+      ofs.mkdirSync(versionsDir(), { recursive: true });
+      const tmp = path.join(versionsDir(), `app-${version}.download`);
       send('app-update-downloading', version);
       let lastSent = 0;
       const onProgress = (got, total) => {
@@ -201,8 +194,8 @@ function checkGithubUpdate(manual) {
         send('app-update-progress', { version, got, total: total || asset.size || 0 });
       };
       await download(asset.browser_download_url, tmp, onProgress, sha256 ? { sha256: sha256[1] } : {});
-      if (asarVersion(tmp) !== version) { fs.rmSync(tmp, { force: true }); throw new Error('ダウンロードしたファイルのバージョンが合いません'); }
-      fs.renameSync(tmp, newAsarPath());
+      if (asarVersion(tmp) !== version) { ofs.rmSync(tmp, { force: true }); throw new Error('ダウンロードしたファイルのバージョンが合いません'); }
+      ofs.renameSync(tmp, path.join(versionsDir(), `app-${version}.asar`));
       crashLog(`[update] downloaded ${version}`);
       send('app-update');
       return { status: 'ready', version, notes: rel.body || '' };
@@ -218,107 +211,15 @@ function checkGithubUpdate(manual) {
   return updateChecking;
 }
 
-/** 入れ替え用の小さなプログラム。アプリ自身の exe を「Node として」動かすので、黒い窓は出ない */
-const UPDATER_JS = String.raw`
-process.noAsar = true; // app.asar をフォルダではなくただのファイルとして扱う
-const fs = require('fs');
-const path = require('path');
-const { spawn } = require('child_process');
-const [pid, res, exe, from, to, ready] = process.argv.slice(2);
-const LOG = path.join(process.env.TEMP || process.env.TMP || res, 'mcsm-update.log');
-const log = (m) => { try { fs.appendFileSync(LOG, '[' + new Date().toISOString() + '] ' + m + '\r\n'); } catch {} };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const alive = (p) => { try { process.kill(Number(p), 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-(async () => {
-  try { fs.writeFileSync(ready, 'ready'); } catch {}
-  log('update ' + from + ' to ' + to);
-  for (let i = 0; i < 720 && alive(pid); i++) await sleep(250); // 本体が終わるまで(サーバーの停止を含めて最大3分)
-  await sleep(400);
-  const cur = path.join(res, 'app.asar');
-  const nxt = path.join(res, 'app.asar.new');
-  let ok = false;
-  try { fs.copyFileSync(cur, path.join(res, 'app.asar.old')); } catch (e) { log('backup: ' + e.message); }
-  for (let t = 0; t < 40 && !ok; t++) {
-    try { fs.renameSync(nxt, cur); ok = true; } catch (e) {
-      if (t === 0 || t === 39) log('swap: ' + e.message);
-      await sleep(500);
-    }
-  }
-  log(ok ? 'ok ' + from + ' -> ' + to : 'failed: app.asar is still in use');
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  try { spawn(exe, [], { detached: true, stdio: 'ignore', env, cwd: path.dirname(exe) }).unref(); } catch (e) { log('restart: ' + e.message); }
-  await sleep(300);
-  process.exit(0);
-})();
-`;
-
-/** 前の版と同じ cmd の入れ替え(ヘルパーが起動できなかったときだけ使う) */
-function legacyUpdateScript(u) {
-  const res = process.resourcesPath;
-  const script = path.join(app.getPath('temp'), 'mcsm-update.cmd');
-  fs.writeFileSync(script, [
-    '@echo off',
-    'chcp 65001 >nul',
-    `set "RES=${res}"`,
-    `set "EXE=${process.execPath}"`,
-    'set "LOG=%TEMP%\\mcsm-update.log"',
-    `echo [%date% %time%] update ${u.current} to ${u.version} >> "%LOG%"`,
-    ':waitmain',
-    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul || goto swap0`,
-    'ping -n 2 127.0.0.1 >nul',
-    'goto waitmain',
-    ':swap0',
-    'set /a t=0',
-    'copy /y "%RES%\\app.asar" "%RES%\\app.asar.old" >nul',
-    ':swap',
-    'move /y "%RES%\\app.asar.new" "%RES%\\app.asar" >nul 2>>"%LOG%" && goto ok',
-    'set /a t+=1',
-    'if %t% geq 30 goto fail',
-    'ping -n 2 127.0.0.1 >nul',
-    'goto swap',
-    ':ok',
-    `echo [%date% %time%] ok ${u.current} -> ${u.version} >> "%LOG%"`,
-    'goto run',
-    ':fail',
-    'echo [%date% %time%] failed: app.asar is still in use >> "%LOG%"',
-    ':run',
-    'start "" "%EXE%"',
-    '',
-  ].join('\r\n'), 'utf8');
-  spawn('cmd.exe', ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-}
-
-/** サーバーを止めて、見えない入れ替えプログラムを動かしてから終了する */
+/** サーバーを止めてから、アプリを開き直す(開き直すと起動画面で新しい版になる) */
 async function applyAppUpdate() {
   const u = pendingUpdate();
   if (!u) throw new Error('新しいバージョンが見つかりません');
-  if (process.platform !== 'win32') throw new Error('自動更新はWindowsのみ対応です');
   if (manager.busy) throw new Error('作業中です。終わってから更新してください');
-  send('app-update-applying', { step: 'prepare', version: u.version });
-  const dir = path.join(app.getPath('temp'), 'mcsm-updater');
-  fs.mkdirSync(dir, { recursive: true });
-  const js = path.join(dir, 'updater.js');
-  const ready = path.join(dir, 'ready.txt');
-  fs.writeFileSync(js, UPDATER_JS, 'utf8');
-  fs.rmSync(ready, { force: true });
-  let started = false;
-  try {
-    const child = spawn(process.execPath, [js, String(process.pid), process.resourcesPath, process.execPath, u.current, u.version, ready], {
-      detached: true, stdio: 'ignore', windowsHide: true,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    });
-    child.unref();
-    // 入れ替えプログラムが動き出したのを確かめる(最大5秒)
-    for (let i = 0; i < 50 && !started; i++) {
-      await new Promise((r) => setTimeout(r, 100));
-      started = fs.existsSync(ready);
-    }
-  } catch (err) { crashLog('[update] helper: ' + err.message); }
-  if (!started) { crashLog('[update] helper did not start, using cmd'); legacyUpdateScript(u); }
-  crashLog(`[update] ${u.current} -> ${u.version}`);
+  crashLog(`[update] restart ${u.current} -> ${u.version}`);
   send('app-update-applying', { step: 'stopping', version: u.version, running: manager.runningCount() });
   await new Promise((r) => setTimeout(r, 300));
+  app.relaunch();
   quitAll();
   return true;
 }
@@ -483,8 +384,7 @@ if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
 app.whenReady().then(() => {
   if (!app.hasSingleInstanceLock()) return;
-  crashLog(`[start] v${app.getVersion()} exe=${process.execPath}`);
-  collectUpdateLog();
+  crashLog(`[start] v${APP_VERSION} exe=${process.execPath}`);
   // 初回起動時だけショートカットを自動で作る
 
   manager = new Manager(
@@ -509,7 +409,7 @@ app.whenReady().then(() => {
     baseDir: manager.baseDir,
     addresses: lanAddresses(),
     totalMemMB: Math.floor(os.totalmem() / 1048576),
-    version: app.getVersion(),
+    version: APP_VERSION,
   }));
   handle('logs', (id) => manager.getLogs(id));
   handle('versions', async (type) => {
@@ -643,11 +543,11 @@ app.whenReady().then(() => {
   // アドオン / MOD
   handle('addonList', (id) => manager.addons(id).list());
   handle('addonSearch', (id, opts) => manager.addons(id).search(opts));
-  handle('addonInstall', (id, target) => manager.addons(id).install(target, (m) => send('task', m)));
+  handle('addonInstall', (id, target) => manager.addons(id).install(target, (m) => send('task', { addon: true, msg: m })));
   handle('addonSetEnabled', (id, file, on) => manager.addons(id).setEnabled(file, on));
   handle('addonRemove', (id, file) => manager.addons(id).remove(file));
   handle('addonCheckUpdates', (id) => manager.addons(id).checkUpdates());
-  handle('addonUpdate', (id, file) => manager.addons(id).update(file, (m) => send('task', m)));
+  handle('addonUpdate', (id, file) => manager.addons(id).update(file, (m) => send('task', { addon: true, msg: m })));
   handle('addonAddFiles', async (id) => {
     const r = await dialog.showOpenDialog(win, { title: tr('jarファイルを選択'), properties: ['openFile', 'multiSelections'], filters: [{ name: 'jar', extensions: ['jar'] }] });
     if (r.canceled) return false;

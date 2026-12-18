@@ -1,9 +1,9 @@
 {
   "name": "mc-server-manager",
   "productName": "MC Server Manager",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "description": "ハブ鯖とMOD/プラグインサーバーをまとめて管理するデスクトップアプリ",
-  "main": "main.js",
+  "main": "boot.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win"
@@ -17,6 +17,7 @@
     "appId": "local.mcservermanager",
     "productName": "MC Server Manager",
     "files": [
+      "boot.js",
       "main.js",
       "preload.js",
       "src/**",

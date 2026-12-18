@@ -394,9 +394,8 @@ function showUpdateOverlay(version) {
         h('ol', { class: 'uo-steps' },
           h('li', { 'data-step': 'prepare' }, '準備'),
           h('li', { 'data-step': 'stopping' }, 'サーバーを保存して止める'),
-          h('li', { 'data-step': 'swap' }, '新しいバージョンに入れ替える'),
-          h('li', { 'data-step': 'restart' }, '自動で開き直す')),
-        h('p', { class: 'uo-hint' }, 'このまま待ってください。数秒〜数十秒で新しいバージョンが開きます。')));
+          h('li', { 'data-step': 'restart' }, '新しいバージョンで開き直す')),
+        h('p', { class: 'uo-hint' }, 'このまま待ってください。起動画面のあと、新しいバージョンが開きます。')));
     document.body.append(ov);
     requestAnimationFrame(() => ov.classList.add('show'));
   }
@@ -405,7 +404,7 @@ function showUpdateOverlay(version) {
 function setUpdateStep(step) {
   const ov = $('#update-overlay');
   if (!ov) return;
-  const order = ['prepare', 'stopping', 'swap', 'restart'];
+  const order = ['prepare', 'stopping', 'restart'];
   const n = order.indexOf(step);
   ov.querySelectorAll('.uo-steps li').forEach((li, i) => { li.classList.toggle('done', i < n); li.classList.toggle('now', i === n); });
   ov.querySelector('.uo-bar i').style.width = `${Math.round(((n + 1) / order.length) * 100)}%`;
@@ -414,7 +413,6 @@ try {
   api.on('app-update-applying', (p) => {
     showUpdateOverlay(p.version);
     setUpdateStep(p.step);
-    if (p.step === 'stopping') setTimeout(() => setUpdateStep('swap'), p.running ? 2500 : 700);
   });
   api.on('closing', () => { if ($('#update-overlay')) setUpdateStep('restart'); });
 } catch { /* */ }

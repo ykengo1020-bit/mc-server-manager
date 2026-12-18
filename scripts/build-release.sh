@@ -10,7 +10,7 @@ OUT=release
 rm -rf "$OUT" && mkdir -p "$OUT/src-app" "$OUT/MC Server Manager"
 
 # app.asar (アプリ本体)
-cp -r main.js preload.js src renderer bundled "$OUT/src-app/"
+cp -r boot.js main.js preload.js src renderer bundled "$OUT/src-app/"
 node -e "const p=require('./package.json');require('fs').writeFileSync('$OUT/src-app/package.json',JSON.stringify({name:p.name,productName:p.productName,version:p.version,main:p.main,description:p.description},null,2))"
 npx --yes @electron/asar pack "$OUT/src-app" "$OUT/app.asar"
 

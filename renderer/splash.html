@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'">
+<title>MC Server Manager</title>
+<style>
+  :root { --bg: #15181e; --line: rgba(255,255,255,.07); --text: #eef1f5; --muted: #8b93a1; --g1: #34d399; --g2: #60a5fa; --track: rgba(255,255,255,.08); }
+  html[data-theme="light"] { --bg: #ffffff; --line: rgba(0,0,0,.08); --text: #151a22; --muted: #6b7380; --track: rgba(0,0,0,.08); }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-app-region: drag; cursor: default; }
+  body { font-family: "Segoe UI Variable", "Segoe UI", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif; color: var(--text); }
+  .card {
+    position: absolute; inset: 10px; border-radius: 22px; background: var(--bg); border: 1px solid var(--line);
+    box-shadow: 0 10px 30px rgba(0,0,0,.28); display: flex; flex-direction: column; align-items: center; justify-content: center;
+    overflow: hidden; animation: enter .55s cubic-bezier(.2,.8,.2,1) both;
+  }
+  .card.leave { animation: leave .25s ease-in both; }
+  @keyframes enter { from { opacity: 0; transform: scale(.94) translateY(8px); } }
+  @keyframes leave { to { opacity: 0; transform: scale(.97); } }
+
+  /* 後ろでゆっくり回る光 */
+  .glow { position: absolute; width: 420px; height: 420px; top: -150px; left: 50%; margin-left: -210px; border-radius: 50%;
+    background: conic-gradient(from 0deg, transparent, rgba(52,211,153,.22), transparent 30%, rgba(96,165,250,.2), transparent 60%);
+    filter: blur(40px); animation: spin 9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .logo-wrap { position: relative; width: 112px; height: 112px; display: grid; place-items: center; margin-top: -10px; }
+  .ring { position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--track); }
+  .ring::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 3px solid transparent;
+    border-top-color: var(--g1); border-right-color: var(--g2); animation: spin 1.1s cubic-bezier(.5,.15,.5,.85) infinite; }
+  .logo { width: 70px; height: 70px; animation: bob 2.4s ease-in-out infinite; filter: drop-shadow(0 8px 14px rgba(0,0,0,.3)); }
+  @keyframes bob { 50% { transform: translateY(-4px) rotate(-2deg); } }
+  .done .ring::after { animation: none; border-color: var(--g1); }
+
+  h1 { margin: 22px 0 0; font-size: 17px; font-weight: 800; letter-spacing: .01em; }
+  .status { margin-top: 8px; height: 20px; font-size: 13px; color: var(--muted); transition: opacity .2s; }
+  .bar { position: relative; width: 210px; height: 6px; margin-top: 16px; border-radius: 99px; background: var(--track); overflow: hidden; opacity: 0; transition: opacity .3s; }
+  .bar.on { opacity: 1; }
+  .bar i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--g1), var(--g2)); transition: width .2s ease; }
+  .bar.indet i { width: 32%; animation: indet 1.1s ease-in-out infinite; }
+  @keyframes indet { from { left: -32%; } to { left: 100%; } }
+  .ver { position: absolute; bottom: 16px; font-size: 11px; color: var(--muted); opacity: .8; }
+  @media (prefers-reduced-motion: reduce) { .glow, .logo, .ring::after, .bar.indet i { animation: none; } }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="glow"></div>
+  <div class="logo-wrap"><div class="ring"></div><img class="logo" src="assets/logo.png" alt=""></div>
+  <h1>MC Server Manager</h1>
+  <div class="status" id="status"></div>
+  <div class="bar indet" id="bar"><i></i></div>
+  <div class="ver" id="ver"></div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const en = q.get('lang') === 'en';
+  document.documentElement.dataset.theme = q.get('theme') === 'light' ? 'light' : 'dark';
+  const T = en
+    ? { start: 'Starting…', check: 'Checking for updates…', download: 'Downloading', updated: 'Updated to v{v}', launching: 'Starting…' }
+    : { start: '起動中…', check: 'アップデートを確認中…', download: 'ダウンロード中', updated: 'v{v} にアップデートしました', launching: '起動中…' };
+  const $ = (id) => document.getElementById(id);
+  $('ver').textContent = 'v' + (q.get('v') || '');
+  $('status').textContent = T.start;
+  const mb = (n) => (n / 1048576).toFixed(1);
+  window.setStatus = (s) => {
+    const bar = $('bar');
+    if (s.key === 'check') { $('status').textContent = T.check; bar.className = 'bar on indet'; }
+    else if (s.key === 'download') {
+      const pct = Math.round((s.pct || 0) * 100);
+      $('status').textContent = `${T.download}  ${pct}%`;
+      bar.className = 'bar on';
+      bar.querySelector('i').style.width = pct + '%';
+      $('ver').textContent = 'v' + s.version + (s.total ? `  ・  ${mb(s.got || 0)} / ${mb(s.total)} MB` : '');
+    } else if (s.key === 'updated') {
+      $('status').textContent = T.updated.replace('{v}', s.version);
+      bar.className = 'bar on'; bar.querySelector('i').style.width = '100%';
+      $('ver').textContent = 'v' + s.version;
+      $('card').classList.add('done');
+    } else {
+      $('status').textContent = T.launching;
+      bar.className = 'bar on indet';
+      if (s.version) $('ver').textContent = 'v' + s.version;
+    }
+  };
+  window.leave = () => $('card').classList.add('leave');
+</script>
+</body>
+</html>

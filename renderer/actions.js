@@ -233,7 +233,7 @@ function renderActionsList(e, info, reload) {
       sub = `${ENT_LABEL[def.entity] || def.entity} · コマンド ${(def.commands || []).length}件`;
       buttons.push(
         h('button', { class: 'btn small primary', disabled: !running, title: running ? '' : 'サーバー起動中に使えます', onclick: () => askPlayer('NPCを出す', 'この人の立っている位置にNPCが出ます', (p) => runCmd(`mcsm npc spawn ${def.id} ${p}`, `${p} の位置にNPCを出しました`)) }, ic('plus', 14), '出す'),
-        h('button', { class: 'btn small', disabled: !running, onclick: () => { if (confirm(`ワールドにいる「${def.id}」のNPCを全部消しますか？`)) runCmd(`mcsm npc remove ${def.id}`, 'NPCを消しました'); } }, ic('x', 14), '消す'));
+        h('button', { class: 'btn small', disabled: !running, onclick: async () => { if (await confirmBox({ title: `ワールドにいる「${def.id}」のNPCを全部消しますか？`, icon: 'x', danger: true, okLabel: '消す' })) runCmd(`mcsm npc remove ${def.id}`, 'NPCを消しました'); } }, ic('x', 14), '消す'));
     } else if (actionsUi.kind === 'items') {
       icon = h('div', { class: 'act-ico item' }, ic('gem', 22));
       sub = `${MAT_LABEL[def.material] || def.material} · ${{ right: '右クリック', left: '左クリック', both: '右/左クリック' }[def.trigger || 'right']} · コマンド ${(def.commands || []).length}件`;
@@ -249,8 +249,8 @@ function renderActionsList(e, info, reload) {
         h('div', { class: 'act-sub' }, h('code', {}, def.id), sub))),
       h('div', { class: 'act-btns' }, ...buttons, h('div', { class: 'grow' }),
         h('button', { class: 'btn small', onclick: () => openEditor(def) }, ic('pencil', 14), '編集'),
-        h('button', { class: 'btn ghost small icon-only', title: '削除', onclick: () => {
-          if (!confirm(`「${def.id}」を削除しますか？`)) return;
+        h('button', { class: 'btn ghost small icon-only', title: '削除', onclick: async () => {
+          if (!(await confirmBox({ title: `「${def.id}」を削除しますか？`, icon: 'trash', danger: true, okLabel: '削除する' }))) return;
           data[actionsUi.kind] = list.filter((x) => x !== def);
           save('削除しました');
         } }, ic('trash', 15))));
