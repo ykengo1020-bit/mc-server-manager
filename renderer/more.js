@@ -200,10 +200,10 @@ function addonBulkBar(e) {
   return h('div', { class: 'bulk-bar' },
     h('button', { class: 'btn small', onclick: () => runTask('アドオンをまとめて更新中', async () => { await api.addonUpdateAll(e.id); }).then(() => renderMain()) }, ic('download', 13), 'すべて更新'),
     h('button', { class: 'btn small', onclick: () => runTask(`足りない前提${isMod ? 'MOD' : 'プラグイン'}を確認中`, async () => { await api.addonFixDeps(e.id); }).then(() => renderMain()) }, ic('package', 13), `足りない前提${isMod ? 'MOD' : ''}を入れる`),
-    isMod ? h('button', { class: 'btn small', onclick: () => openExportPack(e) }, ic('share', 13), '友達用modpackを書き出す') : null);
+    isMod ? h('button', { class: 'btn small', onclick: () => openExportPack(e) }, ic('share', 13), '友達にMODを渡す') : null);
 }
 
-// ===================== 友達用modpack =====================
+// ===================== 友達にMOD構成を渡す =====================
 
 function openExportPack(e) {
   const cfg = h('input', { type: 'checkbox', checked: true });
@@ -211,22 +211,123 @@ function openExportPack(e) {
   const name = h('input', { type: 'text', value: `${nameOf(e)}`, maxlength: 60 });
   const ver = h('input', { type: 'text', value: '1.0.0', maxlength: 20, style: 'max-width:140px' });
   let close;
-  const ok = h('button', { class: 'btn primary', onclick: () => {
+  const ok = h('button', { class: 'btn primary', onclick: async () => {
     close();
-    runTask('modpackを書き出し中', async () => {
-      const r = await api.exportMrpack(e.id, { includeConfig: cfg.checked, includeClientOnly: client.checked, name: name.value.trim(), version: ver.value.trim() || '1.0.0' });
-      if (!r) throw new Error('キャンセルしました');
+    let info = null;
+    const done = await runTask('友達用のファイルを作成中', async () => {
+      info = await api.shareBuild(e.id, { includeConfig: cfg.checked, includeClientOnly: client.checked, name: name.value.trim(), version: ver.value.trim() || '1.0.0' });
     });
-  } }, ic('share', 14), '保存先を選んで書き出す');
+    if (done && info) openShareResult(e, info);
+  } }, ic('share', 14), '作る');
   close = openModal(h('div', { class: 'modal' },
-    h('h2', {}, ic('share', 18), '友達用のmodpackを書き出す'),
-    h('p', { class: 'hint' }, 'このサーバーのMODを .mrpack にまとめます。友達は Modrinth App・Prism Launcher・CurseForge(インポート) などで開くと、同じMODが入ったMinecraftがすぐ遊べます。'),
-    h('div', { class: 'field' }, h('label', {}, 'modpackの名前'), name),
+    h('h2', {}, ic('share', 18), '友達にMODを渡す'),
+    h('p', { class: 'hint' }, 'このサーバーと同じMODの入ったMinecraftを、友達がワンクリックで作れるファイルを用意します。Modrinth App・Prism・GDLauncher 用の .mrpack と、CurseForge 用の .zip の両方を作ります。'),
+    h('div', { class: 'field' }, h('label', {}, '名前 (友達のランチャーに出る名前)'), name),
     h('div', { class: 'field' }, h('label', {}, 'バージョン'), ver),
     h('label', { class: 'check' }, cfg, ' 設定ファイル (config など) も入れる'),
-    h('label', { class: 'check' }, client, ' よけてあるクライアント専用MOD (mods-client-only) も入れる'),
-    h('p', { class: 'hint' }, 'Modrinthにあるものはダウンロード先だけを書くので、ファイルは小さくなります。Modrinthにないものはファイルごと入れます。'),
+    h('label', { class: 'check' }, client, ' サーバーでよけたクライアント専用MOD (ミニマップ・影MODなど) も入れる'),
     h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+}
+
+function openShareResult(e, info) {
+  let close;
+  const linkBox = h('div', { class: 'sh-link' });
+  const showLink = (li) => {
+    if (!li || !li.urls.length) { linkBox.replaceChildren(); return; }
+    const until = new Date(li.until);
+    linkBox.replaceChildren(
+      h('div', { class: 'sh-url' }, h('code', {}, li.urls[0]),
+        h('button', { class: 'btn small primary', onclick: () => { navigator.clipboard.writeText(li.urls[0]); toast('リンクをコピーしました。Discord などで友達に送ってください'); } }, ic('copy', 13), 'コピー')),
+      li.urls.length > 1 ? h('div', { class: 'hint' }, 'つながらないときはこちら: ', ...li.urls.slice(1).map((u) => h('code', {}, u, ' '))) : null,
+      h('div', { class: 'hint' }, `${String(until.getHours()).padStart(2, '0')}:${String(until.getMinutes()).padStart(2, '0')} まで使えます。同じWi-Fi(家のネットワーク)の友達だけが開けます。`,
+        h('button', { class: 'btn small ghost', onclick: async () => { await api.shareLinkStop(); showLink(null); } }, 'リンクを止める')));
+  };
+  api.shareLinkInfo().then((li) => { if (li && li.title === info.title) showLink(li); }).catch(() => {});
+  const discordOk = !!((ui.data.settings && ui.data.settings.discord && ui.data.settings.discord.url));
+  const way = (icon, title, desc, btn) => h('div', { class: 'sh-way' }, h('div', { class: 'sh-ic' }, ic(icon, 18)), h('div', { class: 'sh-txt' }, h('b', {}, title), h('div', { class: 'hint' }, desc)), btn);
+  const guide = [
+    ['Modrinth App', '左の「＋」→「Import from file」で .mrpack を選ぶ'],
+    ['Prism Launcher', '「インスタンスを追加」→「インポート」で .mrpack を選ぶ'],
+    ['GDLauncher', '「インスタンスを追加」→「インポート」で .mrpack を選ぶ'],
+    ['CurseForge', '「作成」→「インポート」で CurseForge 用の .zip を選ぶ'],
+  ];
+  close = openModal(h('div', { class: 'modal wide scroll sh-modal' },
+    h('h2', {}, h('span', { class: 'res ok' }, ic('check', 18)), '友達用のファイルができました'),
+    h('div', { class: 'sh-files' }, ...info.files.map((f) => h('div', { class: 'sh-file' }, ic('package', 16), h('div', {}, h('b', {}, f.label), h('div', { class: 'hint' }, `${f.name} ・ ${(f.size / 1048576).toFixed(1)} MB`))))),
+    !info.hasCfKey ? h('p', { class: 'hint' }, ic('info', 13), ' CurseForge の API キーがないので、CurseForge 用の .zip にはMODのファイルを全部入れています(少し大きくなります)。') : null,
+    h('h3', { class: 'sh-h' }, '友達への渡し方'),
+    way('link', '同じWi-Fiならリンクを送るだけ', 'リンクを開くと、友達のブラウザに説明つきのダウンロードページが出ます。',
+      h('button', { class: 'btn primary', onclick: async () => { try { showLink(await api.shareLink(e.id)); } catch (err) { toast(cleanError(err), true); } } }, ic('link', 14), 'リンクを作る')),
+    linkBox,
+    way('send', 'Discordに送る', discordOk ? 'お知らせ用のDiscordチャンネルに、ファイルを送ります(10MBまで)。' : 'アプリの設定でDiscordのWebhookを入れると使えます。',
+      h('button', { class: 'btn', disabled: !discordOk, onclick: async (ev) => {
+        const b = ev.currentTarget; b.disabled = true;
+        try { const r = await api.shareDiscord(e.id); toast(r.skipped.length ? `Discordに送りました(大きすぎて送れなかったもの: ${r.skipped.join(', ')})` : 'Discordに送りました'); } catch (err) { toast(cleanError(err), true); }
+        b.disabled = false;
+      } }, ic('send', 14), '送る')),
+    way('folder', 'ファイルを自分で送る', 'フォルダを開いて、LINE や Google ドライブなどで渡せます。',
+      h('button', { class: 'btn', onclick: () => api.showFile(info.files[0].path) }, ic('folder', 14), 'フォルダを開く')),
+    h('h3', { class: 'sh-h' }, '友達の入れ方'),
+    h('div', { class: 'sh-guide' }, ...guide.map(([n, t]) => h('div', {}, h('span', { class: 'tag' }, n), t))),
+    h('div', { class: 'footer' }, h('button', { class: 'btn primary', onclick: () => close() }, '閉じる'))));
+}
+
+// ===================== シングルのワールドを持ってくる =====================
+
+async function openWorldImport(e) {
+  const list = h('div', { class: 'wd-list' }, h('div', { class: 'ln-loading' }, h('div', { class: 'spinner' }), 'パソコンの中のワールドを探しています…'));
+  let close;
+  const choose = (w) => { close(); confirmWorld(e, w); };
+  close = openModal(h('div', { class: 'modal wide scroll wd-modal' },
+    h('h2', {}, ic('globe', 18), 'シングルのワールドを持ってくる'),
+    h('p', { class: 'hint' }, `選んだワールドを「${nameOf(e)}」のワールドと入れ替えます。今のワールドは自動でバックアップするので、あとから戻せます。`),
+    list,
+    h('div', { class: 'footer' },
+      h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: async () => { const w = await api.pickWorldFolder().catch((err) => { toast(cleanError(err), true); return null; }); if (w) choose(w); } }, ic('folder', 14), 'フォルダを自分で選ぶ'),
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'))));
+  let items = [];
+  try { items = await api.scanWorlds(); } catch (err) { toast(cleanError(err), true); }
+  if (!list.isConnected) return;
+  if (!items.length) {
+    list.replaceChildren(h('div', { class: 'empty' }, ic('globe', 28), h('div', {}, 'ワールドが見つかりませんでした'), h('div', { class: 'hint' }, '「フォルダを自分で選ぶ」から、level.dat が入っているフォルダを選んでください。')));
+    return;
+  }
+  list.replaceChildren(...items.map((w, i) => h('button', { class: 'wd-row', style: `animation-delay:${Math.min(i, 12) * 30}ms`, onclick: () => choose(w) },
+    w.icon ? h('img', { class: 'wd-icon', src: w.icon, alt: '' }) : h('div', { class: 'wd-icon none' }, ic('globe', 20)),
+    h('div', { class: 'ln-main' },
+      h('div', { class: 'ln-name' }, w.name, w.hardcore ? h('span', { class: 'tag hc' }, 'ハードコア') : null),
+      h('div', { class: 'ln-sub' }, `${w.launcherName}${w.instance && w.instance !== 'Minecraft' ? ' / ' + w.instance : ''} ・ ${ago(w.lastPlayed)}に遊んだ`)),
+    h('div', { class: 'ln-tags' }, h('span', { class: 'tag' }, w.version || 'バージョン不明')),
+    h('span', { class: 'ln-go' }, ic('chevron', 16)))));
+}
+
+const statusOf = (id) => ((findEntry(id) || {}).status || 'stopped');
+function verNum(v) { const m = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(v || '')); return m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : null; }
+function verCmp(a, b) { const x = verNum(a); const y = verNum(b); if (!x || !y) return 0; for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; }
+
+async function confirmWorld(e, w) {
+  const running = statusOf(e.id) !== 'stopped';
+  const newer = w.version && verCmp(w.version, e.mcVersion) > 0;
+  const older = w.version && verCmp(w.version, e.mcVersion) < 0;
+  const body = [];
+  if (newer) body.push(h('div', { class: 'banner warn' }, ic('alert', 15), `このワールドは ${w.version} で遊んだものです。サーバー(${e.mcVersion})より新しいので、開けないか、壊れることがあります。`));
+  else if (older) body.push(h('p', { class: 'hint' }, ic('info', 13), ` ${w.version} のワールドを ${e.mcVersion} のサーバーで開くと、自動で新しい形に変換されます(元のワールドはそのまま)。`));
+  if (running) body.push(h('div', { class: 'banner warn' }, ic('alert', 15), 'サーバーが動いています。入れ替える前に自動で止めます。'));
+  body.push(h('p', { class: 'hint' }, '今のワールドはバックアップしてから消します(「バックアップ」タブから戻せます)。選んだワールドはコピーするので、シングルの方はそのまま残ります。'));
+  const ok = await confirmBox({
+    title: 'このワールドに入れ替えますか？', icon: 'globe', okLabel: '入れ替える', danger: !!newer,
+    item: [w.icon ? h('img', { class: 'wd-icon', src: w.icon, alt: '' }) : h('div', { class: 'wd-icon none' }, ic('globe', 20)),
+      h('div', { class: 'cf-item-text' }, h('div', { class: 'cf-item-title' }, w.name), h('div', { class: 'hint' }, `${w.version || 'バージョン不明'} → ${nameOf(e)} (${e.mcVersion})`))],
+    body,
+  });
+  if (!ok) return;
+  runTask(`ワールド「${w.name}」に入れ替え中`, async () => {
+    if (statusOf(e.id) !== 'stopped') {
+      await api.stop(e.id);
+      for (let i = 0; i < 240 && statusOf(e.id) !== 'stopped'; i++) { await new Promise((r) => setTimeout(r, 500)); await refresh(false); }
+    }
+    await api.importWorld(e.id, w.dir);
+  });
 }
 
 // ===================== 設定タブの追加カード =====================

@@ -1136,3 +1136,29 @@ body.has-unsaved #main { padding-top: 58px; }
 .ln-tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
 .ln-tags .tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; background: color-mix(in srgb, var(--c, #888) 16%, transparent); color: var(--text); }
 .ln-go { color: var(--muted); transform: rotate(-90deg); display: grid; }
+
+/* ---- 友達にMODを渡す ---- */
+.sh-modal { width: min(680px, 94vw); }
+.sh-files { display: grid; gap: 8px; }
+.sh-file { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; background: rgba(52, 211, 153, .08); border: 1px solid rgba(52, 211, 153, .3); }
+.sh-file svg { color: #34d399; flex: none; }
+.sh-h { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
+.sh-way { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line-soft); }
+.sh-ic { flex: none; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: rgba(76, 157, 255, .14); color: #5aa6ff; }
+.sh-txt { flex: 1; min-width: 0; }
+.sh-link:empty { display: none; }
+.sh-link { margin: -4px 0 0 50px; display: grid; gap: 6px; animation: tkIn .35s cubic-bezier(.2,.8,.2,1) both; }
+.sh-url { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 10px; background: var(--console-bg, #0d1015); }
+.sh-url code { flex: 1; color: #6ee7b7; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-guide { display: grid; gap: 6px; font-size: 13px; }
+.sh-guide .tag { display: inline-block; min-width: 118px; margin-right: 8px; padding: 1px 8px; border-radius: 6px; background: rgba(127,127,127,.14); font-weight: 700; font-size: 12px; }
+
+/* ---- ワールドを持ってくる ---- */
+.wd-modal { width: min(720px, 94vw); }
+.wd-list { display: flex; flex-direction: column; gap: 6px; min-height: 120px; }
+.wd-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px 8px 8px; border-radius: 12px; border: 1px solid var(--line-soft); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; animation: tkIn .35s cubic-bezier(.2,.8,.2,1) both; transition: background .15s, border-color .15s, transform .15s; }
+.wd-row:hover { background: rgba(76, 157, 255, .08); border-color: rgba(76, 157, 255, .4); transform: translateX(2px); }
+.wd-icon { width: 48px; height: 48px; border-radius: 10px; image-rendering: pixelated; flex: none; object-fit: cover; }
+.wd-icon.none { display: grid; place-items: center; background: rgba(127,127,127,.14); color: var(--muted); }
+.tag.hc { margin-left: 8px; background: rgba(255, 90, 90, .16); color: #ff8a8a; font-size: 11px; padding: 1px 7px; border-radius: 6px; }
+.banner.warn { display: flex; gap: 8px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: 12px; background: rgba(255, 196, 0, .1); border: 1px solid rgba(255, 196, 0, .4); font-size: 13px; }

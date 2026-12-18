@@ -7,6 +7,9 @@ const { Manager } = require('./src/manager');
 const { Extras } = require('./src/extras');
 const { More } = require('./src/more');
 const { WebPanel } = require('./src/webpanel');
+const share = require('./src/share');
+const worlds = require('./src/worlds');
+const sdata = require('./src/serverdata');
 const { spawn } = require('child_process');
 const { download } = require('./src/net');
 const providers = require('./src/providers');
@@ -459,6 +462,69 @@ app.whenReady().then(() => {
     if (r.canceled || !r.filePath) return null;
     return busyTask(async () => { const out = await more.exportMrpack(id, r.filePath, opts || {}); shell.showItemInFolder(r.filePath); return out; });
   });
+  // ---- 友達にMOD構成を渡す ----
+  const shareBuilt = new Map(); // サーバー → 作ったファイル
+  handle('shareBuild', (id, opts = {}) => busyTask(async () => {
+    const e = manager.entry(id);
+    if (!e) throw new Error('サーバーが見つかりません');
+    const label = e.displayName || e.name;
+    const name = String(opts.name || label).trim().slice(0, 60) || label;
+    const version = String(opts.version || '1.0.0').trim().slice(0, 20) || '1.0.0';
+    const safe = name.replace(/[\\/:*?"<>|]/g, '_');
+    const outDir = path.join(manager.baseDir, 'exports', `${safe} ${version}`);
+    fs.mkdirSync(outDir, { recursive: true });
+    const mr = path.join(outDir, `${safe} ${version}.mrpack`);
+    const cf = path.join(outDir, `${safe} ${version} (CurseForge).zip`);
+    const o = { includeConfig: opts.includeConfig !== false, includeClientOnly: opts.includeClientOnly !== false, name, version };
+    const r1 = await more.exportMrpack(id, mr, o);
+    const r2 = await share.exportCurseforge({ e, dir: manager.dirOf(id), dest: cf, ...o, cfKey: manager.settings().curseforgeKey, task: (m) => manager._task(m) });
+    const files = [
+      { label: 'Modrinth App・Prism・GDLauncher 用 (.mrpack)', name: path.basename(mr), path: mr, size: fs.statSync(mr).size },
+      { label: 'CurseForge 用 (.zip)', name: path.basename(cf), path: cf, size: fs.statSync(cf).size },
+    ];
+    const info = { dir: outDir, files, mods: r1.total, title: name, mc: e.mcVersion, loader: `${e.type} ${e.loaderVersion || ''}`.trim(), cfLinked: r2.linked, cfBundled: r2.bundled, hasCfKey: !!manager.settings().curseforgeKey };
+    shareBuilt.set(id, info);
+    manager._task(`✅ 友達用のファイルを作りました (MOD ${r1.total}個)`);
+    return info;
+  }));
+  handle('shareLink', async (id) => {
+    const info = shareBuilt.get(id);
+    if (!info) throw new Error('先にファイルを作ってください');
+    return share.startShare({ title: info.title, mc: info.mc, loader: info.loader, mods: info.mods, files: info.files });
+  });
+  handle('shareLinkInfo', () => share.shareInfo());
+  handle('shareLinkStop', () => { share.stopShare(); return true; });
+  handle('shareDiscord', async (id) => {
+    const info = shareBuilt.get(id);
+    if (!info) throw new Error('先にファイルを作ってください');
+    const d = manager.settings().discord || {};
+    const content = tr(`🎮 **${info.title}** のMODです (Minecraft ${info.mc} / ${info.loader} / MOD ${info.mods}個)\nModrinth App・Prism・GDLauncher は .mrpack、CurseForge は .zip をインポートしてください。`);
+    return share.sendFilesToDiscord(d.url, { username: d.username, content, files: info.files });
+  });
+  handle('showFile', (p) => { shell.showItemInFolder(p); return true; });
+
+  // ---- シングルのワールドを持ってくる ----
+  handle('scanWorlds', () => worlds.scanWorlds());
+  handle('pickWorldFolder', async () => {
+    const r = await dialog.showOpenDialog(win, { title: tr('ワールドのフォルダを選択 (level.dat があるフォルダ)'), properties: ['openDirectory'] });
+    return r.canceled ? null : worlds.inspectWorld(r.filePaths[0]);
+  });
+  handle('importWorld', (id, src) => busyTask(async () => {
+    const e = manager.entry(id);
+    if (!e) throw new Error('サーバーが見つかりません');
+    if (manager.statusOf(id) !== 'stopped') throw new Error('サーバーを止めてから入れ替えてください');
+    const dir = manager.dirOf(id);
+    const props = Object.fromEntries(await sdata.readProperties(dir).catch(() => []));
+    const level = props['level-name'] || 'world';
+    if (fs.existsSync(path.join(dir, level))) {
+      manager._task('念のため、今のワールドをバックアップしています...');
+      const n = await extras.backup(id, { kind: 'world', reason: 'before-restore', silent: true });
+      manager._task(`✔ バックアップしました: ${n}`);
+    }
+    await worlds.importWorld({ dir, level, type: e.type, src, task: (m) => manager._task(m) });
+    manager._task('✅ ワールドを入れ替えました。起動すると新しいワールドで遊べます');
+    return true;
+  }));
   handle('pickServerFolder', async () => {
     const r = await dialog.showOpenDialog(win, { title: tr('取り込むサーバーのフォルダを選択'), properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];

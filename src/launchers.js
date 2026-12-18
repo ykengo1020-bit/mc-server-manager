@@ -192,6 +192,21 @@ async function scanOfficial() {
   return out;
 }
 
+/** すべてのランチャーのゲームフォルダ(MODがなくても)を返す。ワールド探し用 */
+async function scanGameDirs() {
+  const groups = await Promise.all([
+    scanModrinth(), scanCurseForge(), scanGD(),
+    scanMMC('prism', [path.join(APPDATA, 'PrismLauncher')]),
+    scanMMC('multimc', [path.join(APPDATA, 'MultiMC'), path.join(HOME, 'MultiMC')]),
+  ].map((p) => p.catch(() => [])));
+  const out = [{ launcher: 'official', launcherName: LAUNCHERS.official, name: 'Minecraft', gameDir: path.join(APPDATA, '.minecraft') }];
+  const j = await readJson(path.join(APPDATA, '.minecraft', 'launcher_profiles.json'));
+  for (const p of Object.values((j && j.profiles) || {})) if (p.gameDir) out.push({ launcher: 'official', launcherName: LAUNCHERS.official, name: p.name || 'Minecraft', gameDir: p.gameDir });
+  for (const it of groups.flat()) out.push({ ...it, launcherName: LAUNCHERS[it.launcher] });
+  const seen = new Set();
+  return out.filter((x) => { const k = path.resolve(x.gameDir).toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 /** すべてのランチャーのインスタンスを探す(MODが入っているものだけ) */
 async function scan() {
   const groups = await Promise.all([
@@ -248,4 +263,4 @@ async function inspect(gameDir, hint = {}) {
   return info;
 }
 
-module.exports = { scan, inspect, LAUNCHERS, parseVersionId, parseLoaderId };
+module.exports = { scan, scanGameDirs, inspect, LAUNCHERS, parseVersionId, parseLoaderId };
