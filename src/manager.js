@@ -113,6 +113,7 @@ class Manager extends EventEmitter {
     if (patch.theme !== undefined && !['auto', 'light', 'dark'].includes(patch.theme)) delete patch.theme;
     if (patch.animations !== undefined) patch.animations = !!patch.animations;
     if (patch.onboarded !== undefined) patch.onboarded = !!patch.onboarded;
+    if (patch.welcomeSeen !== undefined) patch.welcomeSeen = String(patch.welcomeSeen).slice(0, 20);
     for (const k of ['defaultMemory', 'defaultMinMemory']) {
       if (patch[k] === undefined) continue;
       const n = Math.round(Number(patch[k]));
@@ -323,6 +324,7 @@ class Manager extends EventEmitter {
           theme: st.theme || 'auto',
           animations: st.animations !== false,
           onboarded: !!st.onboarded,
+          welcomeSeen: st.welcomeSeen || '',
           backupKeep: st.backupKeep || 10,
           web: { enabled: !!(st.web && st.web.enabled), port: (st.web && st.web.port) || 8123, token: (st.web && st.web.token) || '' },
           discord: st.discord || { url: '', events: { start: true, stop: true, crash: true, join: true, leave: true, backup: false } },

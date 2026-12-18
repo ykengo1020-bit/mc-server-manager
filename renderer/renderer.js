@@ -1230,7 +1230,8 @@ const TOUR_STEPS = [
 ];
 
 function maybeStartTour() {
-  if (!ui.data || (ui.data.settings && ui.data.settings.onboarded)) return;
+  if (ui.data && ui.data.settings && ui.data.settings.onboarded) { maybeShowWelcome(); return; }
+  if (!ui.data) return;
   if (needsModeChoice()) return; // 最初の「どちらで使う？」を選んでから
   setTimeout(startTour, 500);
 }
@@ -1247,7 +1248,7 @@ function startTour() {
     root.remove();
     window.removeEventListener('resize', place);
     document.removeEventListener('keydown', onKey, true);
-    try { await api.setSettings({ onboarded: true }); ui.data.settings.onboarded = true; } catch { /* */ }
+    try { await api.setSettings({ onboarded: true, welcomeSeen: WELCOME_VERSION }); ui.data.settings.onboarded = true; ui.data.settings.welcomeSeen = WELCOME_VERSION; } catch { /* */ }
   };
   const onKey = (ev) => {
     if (ev.key === 'Escape') { ev.preventDefault(); done(); }
