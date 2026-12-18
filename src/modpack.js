@@ -204,8 +204,32 @@ async function cfPost(url, key, body) {
  * modpackの中身をサーバーのフォルダに入れる
  * ctx: { task(msg), cfKey }
  */
+/** ほかのランチャーのインスタンス(フォルダ)から、MODと設定をコピーする */
+async function installFromFolder(info, dir, task) {
+  const src = info.dir;
+  const jars = (await fsp.readdir(path.join(src, 'mods'))).filter((f) => /\.jar$/i.test(f));
+  task(`MOD ${jars.length} 個をコピーしています...`);
+  await fsp.mkdir(path.join(dir, 'mods'), { recursive: true });
+  let done = 0;
+  let last = 0;
+  for (const f of jars) {
+    await fsp.copyFile(path.join(src, 'mods', f), path.join(dir, 'mods', f));
+    done++;
+    if (Date.now() - last > 400 || done === jars.length) { last = Date.now(); task(`コピー: ${done} / ${jars.length}`); }
+  }
+  for (const d of info.extras || []) {
+    task(`${d} フォルダをコピーしています...`);
+    await fsp.cp(path.join(src, d), path.join(dir, d), { recursive: true, force: true, errorOnExist: false });
+  }
+}
+
 async function install(info, dir, ctx) {
   const task = ctx.task || (() => {});
+  if (info.format === 'instance') {
+    await installFromFolder(info, dir, task);
+    const clientOnly = await moveClientOnly(dir, { task, useModrinth: true });
+    return { failed: [], clientOnly };
+  }
   const zip = new Zip(info.file);
   const failed = [];
   try {
@@ -355,4 +379,4 @@ async function moveClientOnly(dir, { task, useModrinth }) {
   return [...client];
 }
 
-module.exports = { analyze, install, slugify, neoToMc, MOD_TYPES };
+module.exports = { analyze, install, slugify, neoToMc, MOD_TYPES, _inspectModJar: inspectModJar };

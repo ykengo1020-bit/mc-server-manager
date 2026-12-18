@@ -14,6 +14,7 @@ const cfgFiles = require('./configfiles');
 const sd = require('./serverdata');
 const { AddonManager } = require('./addons');
 const modpack = require('./modpack');
+const launchers = require('./launchers');
 const { diagnose } = require('./diagnose');
 
 const PROXY_ID = 'proxy';
@@ -492,6 +493,17 @@ class Manager extends EventEmitter {
     return { ...info, suggestedName: this._freeName(modpack.slugify(info.name)) };
   }
 
+  /** ほかのランチャーのインスタンスを探す */
+  scanLaunchers() {
+    return launchers.scan();
+  }
+
+  /** インスタンスのフォルダを調べる(作成前の確認画面用) */
+  async analyzeInstance(dir, hint) {
+    const info = await launchers.inspect(dir, hint || {});
+    return { ...info, suggestedName: this._freeName(modpack.slugify(info.name)) };
+  }
+
   _freeName(base) {
     let name = base;
     for (let i = 2; this.entry(name) || name === PROXY_ID; i++) name = `${base.slice(0, 29)}-${i}`;
@@ -503,8 +515,10 @@ class Manager extends EventEmitter {
     return this._withBusy(async () => {
       const standalone = opts.standalone !== false;
       if (!this.cfg.proxy && !standalone) throw new Error('ハブ経由にするには、先にネットワーク(プロキシとハブ)を作成してください');
-      this._task('modpackを調べています...');
-      const info = modpack.analyze(opts.file, { cfKey: this.settings().curseforgeKey });
+      this._task(opts.instanceDir ? 'コピー元のMOD構成を調べています...' : 'modpackを調べています...');
+      const info = opts.instanceDir
+        ? await launchers.inspect(opts.instanceDir, opts.hint || {})
+        : modpack.analyze(opts.file, { cfKey: this.settings().curseforgeKey });
       if (info.unsupported) throw new Error(info.unsupported);
       const type = info.type || opts.type;
       const mcVersion = info.mcVersion || opts.mcVersion;

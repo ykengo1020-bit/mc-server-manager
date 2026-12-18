@@ -504,6 +504,12 @@ app.whenReady().then(() => {
     return r.canceled ? null : r.filePaths[0];
   });
   handle('analyzeModpack', (file) => manager.analyzeModpack(file));
+  handle('scanLaunchers', () => manager.scanLaunchers());
+  handle('analyzeInstance', (dir, hint) => manager.analyzeInstance(dir, hint));
+  handle('pickInstanceFolder', async () => {
+    const r = await dialog.showOpenDialog(win, { title: tr('MODが入っているフォルダ(インスタンス)を選択'), properties: ['openDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
   handle('importModpack', (opts) => manager.importModpack(opts));
   handle('deleteServer', (id) => manager.deleteServer(id));
   handle('updateServer', (id, patch) => manager.updateServer(id, patch));

@@ -660,6 +660,7 @@ function renderGridCards() {
   const cards = [hub ? ui.data.proxy : null, ...loose].filter(Boolean).map(card);
   cards.push(h('div', { class: 'card server-card add', onclick: () => openAddServer() }, ic('plus', 28), h('div', {}, hub ? 'サーバーを追加' : '単体サーバーを追加')));
   cards.push(h('div', { class: 'card server-card add', onclick: () => openModpackImport() }, ic('package', 28), h('div', {}, 'modpackから作る'), h('div', { class: 'hint' }, 'zip / mrpack をここにドロップしてもOK')));
+  cards.push(h('div', { class: 'card server-card add', onclick: () => openLauncherImport() }, ic('copy', 28), h('div', {}, 'ランチャーからコピー'), h('div', { class: 'hint' }, 'Modrinth・CurseForge・GDLauncher などのMOD構成')));
   const sections = groups.map((g) => dropZone(h('div', { class: 'folder-sec' }, folderHeader(g),
     isCollapsed(g.name) ? null : h('div', { class: 'grid' }, g.items.map(card))), g.name));
   return h('div', { id: 'grid', class: 'grid-wrap' }, ...sections, dropZone(h('div', { class: 'grid loose' }, cards), ''),
@@ -677,6 +678,7 @@ function renderGrid() {
         h('button', { class: 'btn green', onclick: () => act(() => api.startAll(curPage())) }, ic('play', 14), 'すべて起動'),
         h('button', { class: 'btn danger-ghost', onclick: () => act(() => api.stopAll(curPage())) }, ic('stop', 14), 'すべて停止'),
         h('button', { class: 'btn', onclick: () => openModpackImport() }, ic('package', 14), 'modpackを読み込む'),
+        h('button', { class: 'btn', onclick: () => openLauncherImport() }, ic('copy', 14), 'ランチャーからコピー'),
         h('button', { class: 'btn', onclick: () => openImportFolder() }, ic('download', 14), '今あるサーバーを取り込む'),
         h('button', { class: 'btn primary', onclick: () => openAddServer() }, ic('plus', 14), 'サーバーを追加'))),
     gridSummary(),
@@ -1719,23 +1721,24 @@ function openAddServer({ standalone } = {}) {
     mem.el,
     h('div', { class: 'footer' },
       h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); openModpackImport(); } }, ic('package', 14), 'modpack(zip)から作る'),
+      h('button', { class: 'btn ghost', onclick: () => { close(); openLauncherImport(); } }, ic('copy', 14), 'ランチャーからコピー'),
       h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
   names.focus();
 }
 
 // ===================== modpackの読み込み =====================
 
-const PACK_FORMAT = { mrpack: 'Modrinth (.mrpack)', curseforge: 'CurseForge', serverpack: 'サーバーパック' };
+const PACK_FORMAT = { mrpack: 'Modrinth (.mrpack)', curseforge: 'CurseForge', serverpack: 'サーバーパック', instance: 'ランチャーからコピー' };
 
-async function openModpackImport(file) {
-  if (!file) {
+async function openModpackImport(file, inst = null) {
+  if (!file && !inst) {
     file = await api.pickModpack();
     if (!file) return;
   }
-  const closeLoading = openModal(h('div', { class: 'modal' }, h('h2', {}, h('div', { class: 'spinner' }), 'modpackを調べています…'), h('p', { class: 'hint' }, file)));
+  const closeLoading = openModal(h('div', { class: 'modal' }, h('h2', {}, h('div', { class: 'spinner' }), inst ? 'MOD構成を調べています…' : 'modpackを調べています…'), h('p', { class: 'hint' }, inst ? inst.dir : file)));
   let info;
   try {
-    info = await api.analyzeModpack(file);
+    info = inst ? await api.analyzeInstance(inst.dir, inst.hint || {}) : await api.analyzeModpack(file);
   } catch (e) {
     closeLoading();
     toast(cleanError(e), true);
@@ -1774,7 +1777,7 @@ async function openModpackImport(file) {
 
   const ti = info.type ? typeInfo(info.type) : null;
   const facts = h('div', { class: 'pack-facts' },
-    h('div', {}, h('span', {}, '形式'), h('b', {}, PACK_FORMAT[info.format] || info.format)),
+    h('div', {}, h('span', {}, inst ? 'コピー元' : '形式'), h('b', {}, inst ? info.launcherName : (PACK_FORMAT[info.format] || info.format))),
     h('div', {}, h('span', {}, 'Minecraft'), h('b', {}, info.mcVersion || '不明')),
     h('div', {}, h('span', {}, 'MODローダー'), h('b', {}, ti ? `${ti.label}${info.loaderVersion ? ' ' + info.loaderVersion : ''}` : '不明')),
     h('div', {}, h('span', {}, 'MOD'), h('b', {}, `${info.modCount} 個`)));
@@ -1794,8 +1797,8 @@ async function openModpackImport(file) {
     const n = v.id;
     if (verSel && !verSel.value) { toast('Minecraftのバージョンを選んでください', true); return; }
     close();
-    runTask(`modpack「${info.name}」からサーバーを作成中`, async () => {
-      await api.importModpack({ file, name: n, displayName: v.displayName, memory: mem.max, minMemory: mem.min, standalone: mode.value === 'standalone', type: typeSel && typeSel.value, mcVersion: verSel && verSel.value });
+    runTask(inst ? `「${info.name}」のMOD構成からサーバーを作成中` : `modpack「${info.name}」からサーバーを作成中`, async () => {
+      await api.importModpack({ file, instanceDir: inst ? info.dir : undefined, hint: inst ? inst.hint : undefined, name: n, displayName: v.displayName, memory: mem.max, minMemory: mem.min, standalone: mode.value === 'standalone', type: typeSel && typeSel.value, mcVersion: verSel && verSel.value });
       ui.selected = n;
       ui.view = 'server';
       ui.tab = 'console';
@@ -1805,10 +1808,10 @@ async function openModpackImport(file) {
     });
   });
   close = openModal(h('div', { class: 'modal wide scroll' },
-    h('h2', {}, ic('package', 18), 'modpackからサーバーを作成'),
+    h('h2', {}, ic(inst ? 'copy' : 'package', 18), inst ? 'ランチャーのMOD構成からサーバーを作成' : 'modpackからサーバーを作成'),
     h('div', { class: 'pack-head' },
       h('div', { class: 'pack-ico' }, ic('package', 26)),
-      h('div', {}, h('div', { class: 'pack-name' }, info.name, info.packVersion ? h('span', { class: 'muted' }, ' ' + info.packVersion) : null), h('div', { class: 'hint' }, file))),
+      h('div', {}, h('div', { class: 'pack-name' }, info.name, info.packVersion ? h('span', { class: 'muted' }, ' ' + info.packVersion) : null), h('div', { class: 'hint' }, inst ? `${info.launcherName} ・ ${info.dir}` : file))),
     facts,
     keyWarn,
     warns.length ? h('div', { class: 'hint' }, warns.map((w) => h('div', {}, ic('info', 13), ' ', w))) : null,
@@ -1817,8 +1820,74 @@ async function openModpackImport(file) {
     h('div', { class: 'field' }, h('label', {}, '接続方法'), mode.el, note),
     h('p', { class: 'hint' }, ic('info', 13), ` MOD ${info.modCount}個なら最大メモリ ${gb(recommended)} 以上がおすすめです`),
     mem.el,
-    h('p', { class: 'hint' }, 'MODはModrinth / CurseForgeから自動でダウンロードします。サーバーでは動かないクライアント専用MODは自動でよけます。作成の最後に一度起動して、ちゃんと動くか確かめます(数分〜十数分)。'),
+    h('p', { class: 'hint' }, inst
+      ? `MODのjar${info.extras && info.extras.length ? `と ${info.extras.join(' / ')} フォルダ` : ''}をコピーします(元のフォルダはそのまま)。サーバーでは動かないクライアント専用MODは自動でよけます。作成の最後に一度起動して、ちゃんと動くか確かめます(数分〜十数分)。`
+      : 'MODはModrinth / CurseForgeから自動でダウンロードします。サーバーでは動かないクライアント専用MODは自動でよけます。作成の最後に一度起動して、ちゃんと動くか確かめます(数分〜十数分)。'),
     h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+}
+
+
+// ===================== ほかのランチャーからMOD構成をコピー =====================
+const LAUNCHER_STYLE = {
+  modrinth: { c: '#1bd96a', t: 'M' }, curseforge: { c: '#f16436', t: 'CF' }, gdlauncher: { c: '#4b8bf5', t: 'GD' },
+  prism: { c: '#9a6cf0', t: 'P' }, multimc: { c: '#b0b0b0', t: 'MM' }, official: { c: '#6aa84f', t: 'MC' }, folder: { c: '#888', t: '' },
+};
+function launcherBadge(kind) {
+  const st = LAUNCHER_STYLE[kind] || LAUNCHER_STYLE.folder;
+  return h('div', { class: 'ln-badge', style: `--c:${st.c}` }, st.t || ic('folder', 16));
+}
+function ago(ms) {
+  if (!ms) return '';
+  const d = Math.floor((Date.now() - ms) / 86400000);
+  return d <= 0 ? '今日' : d === 1 ? '昨日' : d < 30 ? `${d}日前` : d < 365 ? `${Math.floor(d / 30)}か月前` : `${Math.floor(d / 365)}年前`;
+}
+async function openLauncherImport() {
+  const list = h('div', { class: 'ln-list' }, h('div', { class: 'ln-loading' }, h('div', { class: 'spinner' }), 'パソコンの中のランチャーを探しています…'));
+  const filterBox = h('div', { class: 'ln-filter' });
+  let close;
+  const pickFolder = async () => {
+    const dir = await api.pickInstanceFolder();
+    if (!dir) return;
+    close();
+    openModpackImport(null, { dir, hint: { launcher: 'folder' } });
+  };
+  close = openModal(h('div', { class: 'modal wide scroll ln-modal' },
+    h('h2', {}, ic('copy', 18), 'ランチャーからMOD構成をコピー'),
+    h('p', { class: 'hint' }, 'Modrinth App・CurseForge・GDLauncher・Prism Launcher・MultiMC・公式ランチャーで使っているMODの組み合わせを、そのままサーバーにします。元のフォルダは変えません。'),
+    filterBox, list,
+    h('div', { class: 'footer' },
+      h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: pickFolder }, ic('folder', 14), 'フォルダを自分で選ぶ'),
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'))));
+  let items = [];
+  try { items = await api.scanLaunchers(); } catch (e) { toast(cleanError(e), true); }
+  if (!list.isConnected) return;
+  if (!items.length) {
+    list.replaceChildren(h('div', { class: 'empty' }, ic('search', 28), h('div', {}, 'MODの入ったインスタンスが見つかりませんでした'),
+      h('div', { class: 'hint' }, 'ほかの場所に入れている場合は「フォルダを自分で選ぶ」から、mods フォルダがあるフォルダを選んでください。')));
+    return;
+  }
+  const kinds = [...new Set(items.map((x) => x.launcher))];
+  let cur = 'all';
+  const render = () => {
+    filterBox.replaceChildren(...['all', ...kinds].map((k) => h('button', { class: `chip ${cur === k ? 'on' : ''}`, onclick: () => { cur = k; render(); } },
+      k === 'all' ? `すべて (${items.length})` : `${items.find((x) => x.launcher === k).launcherName} (${items.filter((x) => x.launcher === k).length})`)));
+    list.replaceChildren(...items.filter((x) => cur === 'all' || x.launcher === cur).map((it, i) => {
+      const ti = it.type ? typeInfo(it.type) : null;
+      const bad = it.type === 'quilt';
+      return h('button', { class: `ln-row ${bad ? 'bad' : ''}`, style: `animation-delay:${Math.min(i, 12) * 30}ms`, disabled: bad, title: it.gameDir,
+        onclick: () => { close(); openModpackImport(null, { dir: it.gameDir, hint: { name: it.name, launcher: it.launcher, mcVersion: it.mcVersion, type: it.type, loaderVersion: it.loaderVersion } }); } },
+        launcherBadge(it.launcher),
+        h('div', { class: 'ln-main' },
+          h('div', { class: 'ln-name' }, it.name),
+          h('div', { class: 'ln-sub' }, it.launcherName, it.lastUsed ? ` ・ ${ago(it.lastUsed)}に使用` : '')),
+        h('div', { class: 'ln-tags' },
+          ti ? h('span', { class: 'tag', style: `--c:${ti.color}` }, typeLogo(it.type, 13), ti.label) : h('span', { class: 'tag' }, bad ? 'Quilt (未対応)' : 'ローダー不明'),
+          h('span', { class: 'tag' }, it.mcVersion || '?'),
+          h('span', { class: 'tag' }, ic('package', 12), `${it.modCount}`)),
+        h('span', { class: 'ln-go' }, ic('chevron', 16)));
+    }));
+  };
+  render();
 }
 
 // zip / mrpack をウィンドウにドロップしたら読み込む

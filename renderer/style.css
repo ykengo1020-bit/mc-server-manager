@@ -1118,3 +1118,21 @@ html[data-theme="light"] .uo-steps li.done, html[data-theme="light"] #update-chi
 html[data-motion="off"] .tk, html[data-motion="off"] .modal.confirm, html[data-motion="off"] .modal.confirm .cf-icon { animation: none; }
 #main { transition: padding-top .38s cubic-bezier(.2,.9,.25,1.15); }
 body.has-unsaved #main { padding-top: 58px; }
+
+/* ---- ランチャーからMOD構成をコピー ---- */
+.ln-modal { width: min(720px, 94vw); }
+.ln-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.ln-filter .chip { height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line-soft); background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.ln-filter .chip.on { background: rgba(76, 157, 255, .16); border-color: rgba(76, 157, 255, .5); color: var(--text); }
+.ln-list { display: flex; flex-direction: column; gap: 6px; min-height: 120px; }
+.ln-loading { display: flex; align-items: center; gap: 10px; justify-content: center; padding: 40px 0; color: var(--muted); }
+.ln-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-soft); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; animation: tkIn .35s cubic-bezier(.2,.8,.2,1) both; transition: background .15s, border-color .15s, transform .15s; }
+.ln-row:hover { background: rgba(76, 157, 255, .08); border-color: rgba(76, 157, 255, .4); transform: translateX(2px); }
+.ln-row.bad { opacity: .5; cursor: not-allowed; }
+.ln-badge { flex: none; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 900; font-size: 12.5px; color: #fff; background: var(--c); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18); }
+.ln-main { min-width: 0; flex: 1; }
+.ln-name { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ln-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.ln-tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.ln-tags .tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; background: color-mix(in srgb, var(--c, #888) 16%, transparent); color: var(--text); }
+.ln-go { color: var(--muted); transform: rotate(-90deg); display: grid; }
