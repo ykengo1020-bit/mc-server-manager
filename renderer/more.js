@@ -410,7 +410,7 @@ function hubMenuCard(e) {
 // ===================== アプリの設定: スマホ =====================
 
 function renderWebCard() {
-  const box = h('div', { class: 'card' }, h('h3', {}, ic('phone', 16), 'スマホから操作'));
+  const box = h('div', { class: 'card' }, h('h3', {}, ic('phone', 16), 'スマホ・別のPCから操作'));
   const body = h('div', {}, h('div', { class: 'hint' }, '確認中…'));
   box.append(h('p', { class: 'desc' }, '同じWi-Fiのスマホやタブレットのブラウザから、このアプリを操作できます。かんたん版(合言葉つきのURL)と、秘密のコードで全部できるフル機能があります。'), body);
   const draw = (st) => {
@@ -418,7 +418,7 @@ function renderWebCard() {
     const urls = (ui.info && ui.info.addresses ? ui.info.addresses : []).map((a) => `http://${a}:${st.port}/?t=${st.token}`);
     body.replaceChildren(
       h('div', { class: 'prop' },
-        h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'スマホから操作できるようにする'), h('div', { class: 'prop-desc' }, st.running ? `動いています (ポート ${st.port})` : st.error ? `動いていません: ${st.error}` : 'オフ')),
+        h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'ほかの機器から操作できるようにする'), h('div', { class: 'prop-desc' }, st.running ? `動いています (ポート ${st.port})` : st.error ? `動いていません: ${st.error}` : 'オフ')),
         h('div', { class: 'prop-control' }, switchEl(st.enabled, async (on) => { try { draw(await api.setWeb({ enabled: on, port: Number(port.value) })); if (on) toast('オンにしました。初めてなら「LAN接続を許可する」も押してください'); } catch (err) { toast(cleanError(err), true); } }))),
       h('div', { class: 'row-btns' }, h('span', {}, 'ポート'), port,
         h('button', { class: 'btn small', onclick: async () => { try { draw(await api.setWeb({ port: Number(port.value) })); toast('保存しました'); } catch (err) { toast(cleanError(err), true); } } }, '保存'),
@@ -439,9 +439,9 @@ function renderFullRemote(st, redraw) {
   const show = h('button', { class: 'btn small ghost icon-only', title: '見せる', onclick: () => { code.type = code.type === 'password' ? 'text' : 'password'; } }, ic('eye', 14));
   const urls = (ui.info && ui.info.addresses ? ui.info.addresses : []).map((a) => `http://${a}:${st.port}/app/`);
   return h('div', { class: 'full-remote' },
-    h('div', { class: 'fr-head' }, h('span', { class: 'fr-badge' }, 'フル機能'), h('b', {}, 'スマホで全部操作する'),
+    h('div', { class: 'fr-head' }, h('span', { class: 'fr-badge' }, 'フル機能'), h('b', {}, 'スマホ・別のパソコンから全部操作'),
       st.clients ? h('span', { class: 'tag' }, `${st.clients}台がつながっています`) : null),
-    h('p', { class: 'desc' }, '「秘密のコード」を決めると、同じWi-Fiのスマホのブラウザで、このアプリと同じ画面が使えます。サーバーの起動・停止、設定、MOD、プロパティ、コンソールまで全部できます。コードは人に教えないでください。'),
+    h('p', { class: 'desc' }, '「秘密のコード」を決めると、同じWi-Fiのスマホ・タブレット・別のパソコンのブラウザで、このアプリと同じ画面が使えます。サーバーの起動・停止、設定、MOD、プロパティ、コンソールまで全部できます。コードは人に教えないでください。'),
     h('div', { class: 'row-btns' }, h('span', {}, '秘密のコード'), code, show,
       h('button', { class: 'btn small primary', onclick: async () => {
         const v = code.value;
@@ -453,7 +453,7 @@ function renderFullRemote(st, redraw) {
         redraw(await api.setWeb({ code: '' }));
       } }, 'コードを消す') : null),
     st.enabled && st.hasCode ? h('div', { class: 'web-urls' },
-      h('div', { class: 'hint' }, 'スマホのブラウザでこのURLを開いて、秘密のコードを入れてください。ホーム画面に追加すると、アプリのように使えます。'),
+      h('div', { class: 'hint' }, 'スマホや別のパソコンのブラウザでこのURLを開いて、秘密のコードを入れてください。スマホはホーム画面に追加すると、アプリのように使えます。'),
       urls.map((u) => h('div', { class: 'row-btns' }, h('code', { class: 'url' }, u),
         h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー')))) :
       h('div', { class: 'hint' }, st.enabled ? 'コードを決めると、ここにURLが出ます。' : '上のスイッチをオンにして、コードを決めると使えます。'));

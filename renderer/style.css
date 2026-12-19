@@ -1270,3 +1270,6 @@ html.remote-offline #remote-offline-bar { display: block; position: fixed; left:
 .im-opts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 14px; }
 @media (max-width: 700px) { .im-body { grid-template-columns: 1fr; } .im-bgs { grid-template-columns: repeat(5, 1fr); } }
 .im-textrow .hint { white-space: nowrap; } .im-textrow .im-text { flex: none; }
+.sidebar-footer { gap: 3px; }
+.sidebar-footer .btn { padding: 7px 6px; font-size: 12px; white-space: nowrap; }
+.sidebar-footer .btn.icon-only { flex: none; width: 30px; justify-content: center; }

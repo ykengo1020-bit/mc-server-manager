@@ -39,7 +39,7 @@ const FEATURES = [
   { cat: 'mods', icon: 'share', title: '友達にMODを渡す', desc: '.mrpack と CurseForge用 zip を作ってリンクやDiscordで渡す', keys: 'export share 書き出す 共有', go: withServer((e) => openExportPack(e), isMod) },
   { cat: 'play', icon: 'link', title: 'ハブ・単体の切り替え', desc: 'ハブ鯖モードと単体モードを選ぶ', keys: 'hub proxy velocity', go: () => { ui.view = 'home'; renderSidebar(); renderMain(); } },
   { cat: 'play', icon: 'globe', title: 'LAN・ファイアウォール', desc: '同じWi-Fiの友達が入れるようにする', keys: 'lan firewall network ネットワーク', go: () => goSettingsPage('network') },
-  { cat: 'play', icon: 'phone', title: 'スマホから全部操作', desc: '秘密のコードで、スマホのブラウザからこのアプリを使う', keys: 'remote web phone スマホ リモート', go: () => goSettingsPage('remote') },
+  { cat: 'play', icon: 'phone', title: 'スマホ・別のPCから全部操作', desc: '秘密のコードで、ほかの機器のブラウザからこのアプリを使う', keys: 'remote web phone pc スマホ パソコン リモート 遠隔', go: () => goSettingsPage('remote') },
   { cat: 'play', icon: 'send', title: 'Discord にお知らせ', desc: '起動・停止・参加・チャットを Discord に送る', keys: 'discord webhook 通知', go: () => goSettingsPage('discord') },
   { cat: 'manage', icon: 'terminal', title: 'コンソール', desc: 'ログを見て、コマンドを送る', keys: 'console log command コマンド', go: () => goServerTab('console') },
   { cat: 'manage', icon: 'sliders', title: 'プロパティ', desc: '難易度・PvP・最大人数などを変える', keys: 'server.properties difficulty pvp', go: () => goServerTab('props') },

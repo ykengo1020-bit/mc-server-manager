@@ -1113,7 +1113,7 @@ const APP_PAGES = [
   { id: 'newserver', label: '新しいサーバー', icon: 'memory', desc: 'サーバーを作るときに最初から入れておく値', titles: ['新しいサーバーの初期設定', '新しいサーバーの初期プロパティ'] },
   { id: 'backup', label: 'バックアップ', icon: 'archive', desc: '自動バックアップと保存のしかた', titles: ['バックアップ'] },
   { id: 'discord', label: 'Discord 通知', icon: 'bell', desc: 'Discordのチャンネルにお知らせを送る', titles: ['Discord 通知'] },
-  { id: 'remote', label: 'スマホ・連携', icon: 'phone', desc: 'スマホからの操作、CurseForge', titles: ['スマホから操作', 'CurseForge の API キー'] },
+  { id: 'remote', label: 'リモート・連携', icon: 'phone', desc: 'スマホ・別のPCからの操作、CurseForge', titles: ['スマホ・別のPCから操作', 'CurseForge の API キー'] },
   { id: 'network', label: 'ネットワーク', icon: 'shield', desc: 'LAN・ファイアウォール', titles: ['LAN・ファイアウォール'] },
   { id: 'app', label: 'アプリ', icon: 'download', desc: '更新・使い方の案内・データの場所', titles: ['アプリの更新', '使い方の案内', 'データの場所', 'ショートカット'] },
 ];
