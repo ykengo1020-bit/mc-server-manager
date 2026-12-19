@@ -355,7 +355,7 @@ class Manager extends EventEmitter {
   /** 同じLANのMinecraftの「LAN」欄に、動いているプロキシと単体サーバーを表示させる(全部のネットワークに送る) */
   _lanBroadcast() {
     const ads = [];
-    if (this.cfg.proxy && this.statusOf(PROXY_ID) === 'running') ads.push(`[MOTD]MC Server Manager (${os.hostname()})[/MOTD][AD]${this.cfg.proxy.port}[/AD]`);
+    if (this.cfg.proxy && this.statusOf(PROXY_ID) === 'running') ads.push(`[MOTD]Shardhub (${os.hostname()})[/MOTD][AD]${this.cfg.proxy.port}[/AD]`);
     for (const s of this.cfg.servers) {
       if (s.standalone && this.statusOf(s.id) === 'running') ads.push(`[MOTD]${s.displayName || s.name}[/MOTD][AD]${s.port}[/AD]`);
     }

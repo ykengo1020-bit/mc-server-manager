@@ -1,4 +1,4 @@
-; MC Server Manager のインストーラー (makensis で作る)
+; Shardhub のインストーラー (旧名 MC Server Manager) (makensis で作る)
 ;   makensis -DVERSION=0.9.8 -DSRCDIR=<アプリのフォルダ> -DOUTFILE=<出力> scripts/installer.nsi
 ; 管理者権限なしで、自分のユーザーの中 (%LOCALAPPDATA%\Programs) に入れる。
 ; こうしておくとアプリの自動更新がそのまま使える。
@@ -7,8 +7,11 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
 
-!define APPNAME "MC Server Manager"
-!define EXENAME "MC Server Manager.exe"
+!define APPNAME "Shardhub"
+!define EXENAME "Shardhub.exe"
+; 前の名前。上書きインストールのときに古い exe とショートカットを消す
+!define OLDNAME "MC Server Manager"
+!define OLDEXE "MC Server Manager.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MCServerManager"
 
 Name "${APPNAME}"
@@ -41,22 +44,26 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "kengo Studio"
 !insertmacro MUI_LANGUAGE "Japanese"
 !insertmacro MUI_LANGUAGE "English"
 
-LangString RunNow ${LANG_JAPANESE} "MC Server Manager を起動する"
-LangString RunNow ${LANG_ENGLISH} "Launch MC Server Manager"
-LangString CloseApp ${LANG_JAPANESE} "MC Server Manager が開いています。アプリを閉じてから「再試行」を押してください。"
-LangString CloseApp ${LANG_ENGLISH} "MC Server Manager is running. Close it, then press Retry."
+LangString RunNow ${LANG_JAPANESE} "Shardhub を起動する"
+LangString RunNow ${LANG_ENGLISH} "Launch Shardhub"
+LangString CloseApp ${LANG_JAPANESE} "Shardhub が開いています。アプリを閉じてから「再試行」を押してください。"
+LangString CloseApp ${LANG_ENGLISH} "Shardhub is running. Close it, then press Retry."
 LangString KeepData ${LANG_JAPANESE} "アプリを削除しました。サーバーのデータ (ドキュメント\MCServerManager) は残してあります。"
 LangString KeepData ${LANG_ENGLISH} "The app was removed. Your server data (Documents\MCServerManager) was kept."
 
 ; アプリが開いたままだと上書きできないので、閉じてもらう
-!macro WaitAppClosed
-  IfFileExists "$INSTDIR\${EXENAME}" 0 +7
+!macro WaitClosed EXE
+  IfFileExists "$INSTDIR\${EXE}" 0 +7
   ClearErrors
-  Rename "$INSTDIR\${EXENAME}" "$INSTDIR\${EXENAME}.check"
+  Rename "$INSTDIR\${EXE}" "$INSTDIR\${EXE}.check"
   IfErrors 0 +3
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CloseApp)" IDRETRY -3
   Abort
-  Rename "$INSTDIR\${EXENAME}.check" "$INSTDIR\${EXENAME}"
+  Rename "$INSTDIR\${EXE}.check" "$INSTDIR\${EXE}"
+!macroend
+!macro WaitAppClosed
+  !insertmacro WaitClosed "${EXENAME}"
+  !insertmacro WaitClosed "${OLDEXE}"
 !macroend
 
 Section "Install"
@@ -66,6 +73,10 @@ Section "Install"
   Delete "$INSTDIR\resources\app.asar.new"
   Delete "$INSTDIR\resources\app.asar.old"
   File /r "${SRCDIR}\*.*"
+  ; 前の名前の exe とショートカットを片づける
+  Delete "$INSTDIR\${OLDEXE}"
+  Delete "$DESKTOP\${OLDNAME}.lnk"
+  Delete "$SMPROGRAMS\${OLDNAME}.lnk"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
@@ -87,6 +98,8 @@ Section "Uninstall"
   !insertmacro WaitAppClosed
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}.lnk"
+  Delete "$DESKTOP\${OLDNAME}.lnk"
+  Delete "$SMPROGRAMS\${OLDNAME}.lnk"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTKEY}"
   DeleteRegKey HKCU "Software\MCServerManager"

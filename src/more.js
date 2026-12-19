@@ -116,7 +116,7 @@ class More {
       game: 'minecraft',
       versionId: version,
       name: name || `${this.label(e)} (サーバー用)`,
-      summary: `MC Server Manager で「${this.label(e)}」から作ったmodpack`,
+      summary: `Shardhub で「${this.label(e)}」から作ったmodpack`,
       files,
       dependencies: deps,
     };

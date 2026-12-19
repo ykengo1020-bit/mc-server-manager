@@ -1,4 +1,6 @@
 const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage, Tray, Menu, Notification } = require('electron');
+// MCSM_USERDATA: 名前を変えてもデータの場所は前のまま
+try { app.setPath('userData', require('path').join(app.getPath('appData'), 'MC Server Manager')); } catch { /* */ }
 const fs = require('fs');
 const { execFile } = require('child_process');
 const path = require('path');
@@ -77,7 +79,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 620,
     backgroundColor: (() => { try { applyNativeTheme(); const { nativeTheme } = require('electron'); return nativeTheme.shouldUseDarkColors ? '#16181c' : '#f3f5f9'; } catch { return '#16181c'; } })(),
-    title: 'MC Server Manager',
+    title: 'Shardhub',
     show: false,
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'renderer', 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png'),
@@ -250,7 +252,7 @@ function ensureTray() {
   if (tray) return;
   const iconFile = path.join(__dirname, 'renderer', 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png');
   tray = new Tray(nativeImage.createFromPath(iconFile).resize({ width: 16, height: 16 }));
-  tray.setToolTip('MC Server Manager');
+  tray.setToolTip('Shardhub');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: tr('開く'), click: showWindow },
     { type: 'separator' },
@@ -260,7 +262,7 @@ function ensureTray() {
   tray.on('double-click', showWindow);
 }
 function notify(body) {
-  try { if (Notification.isSupported()) new Notification({ title: 'MC Server Manager', body: tr(body) }).show(); } catch { /* */ }
+  try { if (Notification.isSupported()) new Notification({ title: 'Shardhub', body: tr(body) }).show(); } catch { /* */ }
 }
 
 // デスクトップとスタートメニューにショートカットを作る(Windowsのみ)
@@ -272,13 +274,13 @@ function createShortcuts() {
     cwd: path.dirname(exe),
     icon: fs.existsSync(path.join(path.dirname(exe), 'icon.ico')) ? path.join(path.dirname(exe), 'icon.ico') : exe,
     iconIndex: 0,
-    description: 'MC Server Manager',
+    description: 'Shardhub',
     appUserModelId: APP_ID,
   };
-  const places = [
-    path.join(app.getPath('desktop'), 'MC Server Manager.lnk'),
-    path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'MC Server Manager.lnk'),
-  ];
+  const dirs = [app.getPath('desktop'), path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')];
+  // 前の名前 (MC Server Manager) のショートカットは消しておく
+  for (const d of dirs) { try { fs.rmSync(path.join(d, 'MC Server Manager.lnk'), { force: true }); } catch { /* */ } }
+  const places = dirs.map((d) => path.join(d, 'Shardhub.lnk'));
   const done = [];
   for (const lnk of places) {
     const op = fs.existsSync(lnk) ? 'replace' : 'create';
@@ -450,8 +452,8 @@ app.whenReady().then(() => {
   handle('applyUpdate', (id) => busyTask(() => extras.applyUpdate(id)));
   handle('cloneServer', (id, opts) => busyTask(() => extras.cloneServer(id, opts)));
   handle('testDiscord', (url, name, player) => player
-    ? extras.sendDiscord(tr('💬 MC Server Manager からのテスト通知です'), url, true, player, extras.constructor.headUrl(player))
-    : extras.sendDiscord(tr('✅ MC Server Manager からのテスト通知です'), url, true, name));
+    ? extras.sendDiscord(tr('💬 Shardhub からのテスト通知です'), url, true, player, extras.constructor.headUrl(player))
+    : extras.sendDiscord(tr('✅ Shardhub からのテスト通知です'), url, true, name));
   handle('openPlayit', () => busyTask(() => extras.openPlayit(async (p) => { const err = await shell.openPath(p); if (err) throw new Error(err); })));
   handle('setPublicAddress', (id, addr) => extras.setPublicAddress(id, addr));
   manager.on('players', (id) => send('players', id));

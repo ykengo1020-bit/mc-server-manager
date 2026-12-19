@@ -98,10 +98,10 @@ function fabricProxyToml(secret) {
 function velocityToml({ port, servers, hubId, tryList }) {
   const order = tryList || (hubId ? [hubId] : []);
   const serverLines = servers.map((s) => `${s.id} = "127.0.0.1:${s.port}"`).join('\n');
-  return `# このファイルは MC Server Manager が起動のたびに作り直します。
+  return `# このファイルは Shardhub が起動のたびに作り直します。
 config-version = "2.7"
 bind = "0.0.0.0:${port}"
-motd = "<#4ade80>MC Server Manager Network"
+motd = "<#4ade80>Shardhub Network"
 show-max-players = 100
 online-mode = true
 force-key-authentication = false

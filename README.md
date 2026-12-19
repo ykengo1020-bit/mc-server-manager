@@ -1,11 +1,11 @@
-# MC Server Manager
+# Shardhub
 
 Minecraft のサーバーを、ボタンだけで作って・動かして・管理できる Windows 用デスクトップアプリです。
 ハブ鯖(プロキシ)で複数のサーバーをつなぐ使い方と、サーバーを1つずつ直接動かす使い方の両方に対応しています。
 
 ## ダウンロード
 
-[Releases](https://github.com/ykengo1020-bit/mc-server-manager/releases/latest) から `MC-Server-Manager-vX.X.X-win-x64.zip` をダウンロードして、好きな場所に展開し、`MC Server Manager.exe` をダブルクリックします。
+[Releases](https://github.com/ykengo1020-bit/mc-server-manager/releases/latest) から `MC-Server-Manager-vX.X.X-win-x64.zip` をダウンロードして、好きな場所に展開し、`Shardhub.exe` をダブルクリックします。
 インストールは不要です。Java はサーバーに合わせて自動でダウンロードされます。
 
 一度入れたあとは、アプリが新しい版を自動で見つけてダウンロードします(左下の「新しいバージョン」を押すと更新)。
@@ -58,4 +58,4 @@ scripts/               配布ファイルの作成
 
 - サーバー: `ドキュメント\MCServerManager`
 - Java: `%LOCALAPPDATA%\MCServerManager\runtimes`
-- アプリの設定: `%APPDATA%\MC Server Manager`
+- アプリの設定: `%APPDATA%\Shardhub`

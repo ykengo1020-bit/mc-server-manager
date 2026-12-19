@@ -184,7 +184,7 @@ function renderActionsInstall(e, reload) {
   return h('div', { class: 'card install-card' },
     h('div', { class: 'install-head' }, h('div', { class: 'big-ico' }, ic('sparkles', 28)), h('div', {},
       h('h3', {}, 'NPC・アクション (MCSMActions)'),
-      h('p', { class: 'desc' }, 'クリックするとコマンドが動くNPC・アイテム・GUIメニューを、ここから画面で作れます。使うには、このサーバーにMC Server Manager専用のプラグインを入れます。'))),
+      h('p', { class: 'desc' }, 'クリックするとコマンドが動くNPC・アイテム・GUIメニューを、ここから画面で作れます。使うには、このサーバーにShardhub専用のプラグインを入れます。'))),
     h('div', { class: 'feats' },
       feat('bot', 'NPC', '村人などをクリックすると、その人(@s)にコマンドを実行'),
       feat('gem', 'クリックアイテム', '特定のアイテムを右/左クリックするとコマンドを実行'),

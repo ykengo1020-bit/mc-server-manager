@@ -369,7 +369,7 @@ function renderDiscordCard() {
   const lang = (window.MCSM_I18N && MCSM_I18N.lang === 'en') ? 'en' : 'ja';
   const T = (s) => (lang === 'en' && window.MCSM_I18N ? MCSM_I18N.tr(s) : s);
   const url = h('input', { type: 'text', value: d.url || '', placeholder: 'https://discord.com/api/webhooks/...' });
-  const username = h('input', { type: 'text', class: 'no-tr', value: d.username || '', placeholder: 'MC Server Manager', maxlength: 80, oninput: () => draw() });
+  const username = h('input', { type: 'text', class: 'no-tr', value: d.username || '', placeholder: 'Shardhub', maxlength: 80, oninput: () => draw() });
   const events = { ...d.events };
   const tpls = { ...(d.templates || {}) };
   let playerAvatar = d.playerAvatar !== false;
@@ -399,7 +399,7 @@ function renderDiscordCard() {
   const now = new Date();
   const time = `${T('今日')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   function draw(focus) {
-    const bot = username.value.trim() || 'MC Server Manager';
+    const bot = username.value.trim() || 'Shardhub';
     feed.replaceChildren();
     let last = null, n = 0;
     for (const k of order) {
@@ -440,7 +440,7 @@ function renderDiscordCard() {
     h('p', { class: 'desc' }, 'Discordのチャンネルにお知らせを送ります。チャンネルの「設定 → 連携サービス → ウェブフック → 新しいウェブフック」で「URLをコピー」して貼ってください。'),
     h('div', {}, h('button', { class: 'btn small', onclick: openDiscordGuide }, ic('info', 14), '設定のしかたを見る')),
     h('div', { class: 'field' }, h('label', {}, 'Webhook URL'), url),
-    h('div', { class: 'field' }, h('label', {}, '送り主の名前', h('small', {}, 'Discordに表示される名前。空欄なら MC Server Manager')), username),
+    h('div', { class: 'field' }, h('label', {}, '送り主の名前', h('small', {}, 'Discordに表示される名前。空欄なら Shardhub')), username),
     h('div', { class: 'prop' },
       h('div', { class: 'prop-text' }, h('div', { class: 'prop-label' }, 'プレイヤーの頭をアイコンにする'), h('div', { class: 'prop-desc' }, 'チャット・入った・抜けたのお知らせを、そのプレイヤーの名前と頭の画像で送ります。誰が打ったかひと目でわかります。')),
       h('div', { class: 'prop-control' }, avatarSwitch)),

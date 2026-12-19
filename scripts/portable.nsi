@@ -1,6 +1,6 @@
-; MC Server Manager のポータブル版 (1つの exe)
+; Shardhub のポータブル版 (1つの exe)
 ;   makensis -DVERSION=0.9.8 -DSRCDIR=<アプリのフォルダ> -DOUTFILE=<出力> -DICON=<ico> scripts/portable.nsi
-; 初めて開いたときだけ %LOCALAPPDATA%\MC Server Manager Portable\<版> に展開して、そこから起動する。
+; 初めて開いたときだけ %LOCALAPPDATA%\Shardhub Portable\<版> に展開して、そこから起動する。
 ; 2回目からは展開ずみのものをすぐ起動する(アプリ内の自動更新もそのフォルダで動く)。
 Unicode true
 ManifestDPIAware true
@@ -9,8 +9,8 @@ RequestExecutionLevel user
 SilentInstall silent
 AutoCloseWindow true
 
-!define APPNAME "MC Server Manager"
-!define EXENAME "MC Server Manager.exe"
+!define APPNAME "Shardhub"
+!define EXENAME "Shardhub.exe"
 Name "${APPNAME}"
 OutFile "${OUTFILE}"
 Icon "${ICON}"
@@ -36,7 +36,7 @@ Section
   StrCmp $2 "${VERSION}-${BUILD}" run extract
   extract:
   ; 初回: 小さな案内を出しながら展開する
-  Banner::show "MC Server Manager を準備しています… (初回だけ少しかかります)"
+  Banner::show "Shardhub を準備しています… (初回だけ少しかかります)"
   SetOutPath "$INSTDIR"
   File /r "${SRCDIR}\*.*"
   FileOpen $0 "$INSTDIR\.ready" w

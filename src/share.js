@@ -98,7 +98,7 @@ async function exportCurseforge({ e, dir, dest, name, version, includeConfig, in
   const manifest = {
     minecraft: { version: mc, modLoaders: [{ id: loader, primary: true }] },
     manifestType: 'minecraftModpack', manifestVersion: 1,
-    name, version, author: 'MC Server Manager', files, overrides: 'overrides',
+    name, version, author: 'Shardhub', files, overrides: 'overrides',
   };
   entries.unshift({ rel: 'manifest.json', data: JSON.stringify(manifest, null, 2) });
   task('CurseForge 用のzipを書き出しています...');
@@ -197,7 +197,7 @@ async function sendFilesToDiscord(url, { username, content, files }) {
   const send = files.filter((f) => f.size <= LIMIT);
   if (!send.length) throw new Error('ファイルが大きすぎてDiscordに送れません(10MBまで)。同じWi-Fiならリンクで渡してください');
   const fd = new FormData();
-  fd.append('payload_json', JSON.stringify({ username: username || 'MC Server Manager', content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } }));
+  fd.append('payload_json', JSON.stringify({ username: username || 'Shardhub', content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } }));
   let i = 0;
   for (const f of send) fd.append(`files[${i++}]`, new Blob([await fsp.readFile(f.path)]), f.name);
   const res = await fetch(url, { method: 'POST', body: fd, headers: { 'User-Agent': UA } });

@@ -604,7 +604,7 @@ class Extras {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
       body: JSON.stringify({
-        username: String(name != null ? name : (dset.username || '')).trim().slice(0, 80) || 'MC Server Manager',
+        username: String(name != null ? name : (dset.username || '')).trim().slice(0, 80) || 'Shardhub',
         ...(avatar ? { avatar_url: avatar } : {}),
         content: String(raw ? content : (global.mcsmTr || String)(content)).slice(0, 1900),
         // ゲーム内で @everyone などと打たれても、Discordで通知が飛ばないようにする

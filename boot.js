@@ -10,6 +10,8 @@ const path = require('path');
 const ofs = require('original-fs'); // .asar をただのファイルとして扱う fs
 const OWN_VERSION = require('./package.json').version;
 const REPO = 'ykengo1020-bit/mc-server-manager';
+// 名前を Shardhub に変えても、設定やダウンロードした版の場所は前と同じにする
+try { app.setPath('userData', path.join(app.getPath('appData'), 'MC Server Manager')); } catch { /* */ }
 
 const cmp = (a, b) => {
   const x = String(a).split('.').map(Number);
@@ -130,7 +132,7 @@ function openSplash(lang, dark) {
   splash = new BrowserWindow({
     width: 340, height: 380, frame: false, resizable: false, maximizable: false, fullscreenable: false,
     transparent: true, backgroundColor: '#00000000', show: false, center: true, skipTaskbar: false,
-    title: 'MC Server Manager',
+    title: 'Shardhub',
     icon: path.join(__dirname, 'renderer', 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });

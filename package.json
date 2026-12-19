@@ -1,6 +1,6 @@
 {
   "name": "mc-server-manager",
-  "productName": "MC Server Manager",
+  "productName": "Shardhub",
   "version": "1.0.0",
   "description": "ハブ鯖とMOD/プラグインサーバーをまとめて管理するデスクトップアプリ",
   "main": "boot.js",
@@ -15,7 +15,7 @@
   },
   "build": {
     "appId": "local.mcservermanager",
-    "productName": "MC Server Manager",
+    "productName": "Shardhub",
     "files": [
       "boot.js",
       "main.js",

@@ -1175,7 +1175,7 @@ function settingsLayout(groups) {
   go(ui.setPage, false);
   return h('div', { class: 'sp-layout' },
     h('aside', { class: 'sp-side' },
-      h('div', { class: 'sp-title' }, h('h1', {}, 'アプリの設定'), h('p', { class: 'hint' }, `MC Server Manager v${ui.info.version}`)),
+      h('div', { class: 'sp-title' }, h('h1', {}, 'アプリの設定'), h('p', { class: 'hint' }, `Shardhub v${ui.info.version}`)),
       h('label', { class: 'set-search' }, ic('search', 15), input), nav),
     body);
 }
@@ -1221,7 +1221,7 @@ function renderLookCard() {
 // ===================== 初めての人向けの案内 =====================
 
 const TOUR_STEPS = [
-  { center: true, title: 'MC Server Manager へようこそ！', text: 'マイクラのサーバーを、ひとつの画面でまとめて動かせるアプリです。かんたんに使い方を案内します(30秒ほど)。' },
+  { center: true, title: 'Shardhub へようこそ！', text: 'マイクラのサーバーを、ひとつの画面でまとめて動かせるアプリです。かんたんに使い方を案内します(30秒ほど)。' },
   { sel: '#btn-add', title: 'サーバーを作る', text: 'ここからサーバーを追加します。Paper・Fabric・Forge などの種類とバージョンを選ぶだけで、必要なものはアプリが全部ダウンロードします。' },
   { sel: '#page-switch', title: 'ハブ と 単体', text: '「ハブ」は、ロビーから /server でほかのサーバーへ移動できるネットワーク。「単体」は、ひとつずつ直接入るサーバーです。ここで行き来できます。' },
   { sel: '#server-list', title: 'サーバーの一覧', text: '押すとそのサーバーの画面が開きます。コンソール・プレイヤー・MOD/プラグイン・バックアップなどはそこから。右クリックでもいろいろできます。' },

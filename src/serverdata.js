@@ -86,7 +86,7 @@ async function editListFile(dir, list, action, value, reason) {
     if (action === 'add') {
       if (!/^[0-9a-fA-F:.]+$/.test(value)) throw new Error('IPアドレスの形式が正しくありません');
       items = items.filter((i) => i.ip !== value);
-      items.push({ ip: value, created: stamp(), source: 'MC Server Manager', expires: 'forever', reason: reason || 'BANされました' });
+      items.push({ ip: value, created: stamp(), source: 'Shardhub', expires: 'forever', reason: reason || 'BANされました' });
     } else {
       items = items.filter((i) => i.ip !== value);
     }
@@ -95,7 +95,7 @@ async function editListFile(dir, list, action, value, reason) {
     items = items.filter((i) => i.uuid !== p.uuid);
     if (list === 'whitelist') items.push(p);
     else if (list === 'ops') items.push({ ...p, level: 4, bypassesPlayerLimit: false });
-    else items.push({ ...p, created: stamp(), source: 'MC Server Manager', expires: 'forever', reason: reason || 'BANされました' });
+    else items.push({ ...p, created: stamp(), source: 'Shardhub', expires: 'forever', reason: reason || 'BANされました' });
   } else {
     const v = value.toLowerCase();
     items = items.filter((i) => (i.name || '').toLowerCase() !== v && i.uuid !== value);

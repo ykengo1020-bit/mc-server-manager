@@ -8,7 +8,7 @@ const PROXY_ID = 'proxy';
 
 function page() {
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>MC Server Manager</title><meta name="theme-color" content="#14171d">
+<title>Shardhub</title><meta name="theme-color" content="#14171d">
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;background:#111419;color:#e6ebf2;-webkit-tap-highlight-color:transparent}
 header{position:sticky;top:0;background:#171b22;padding:14px 16px;border-bottom:1px solid #262c36;display:flex;align-items:center;gap:10px;z-index:2}
@@ -55,7 +55,7 @@ list().catch((e)=>{if(e)app.innerHTML='<div class="err">'+esc(e.message)+'</div>
 
 function loginPage(msg, hasCode) {
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>MC Server Manager</title><meta name="theme-color" content="#111419"><style>
+<title>Shardhub</title><meta name="theme-color" content="#111419"><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Segoe UI",sans-serif;background:#111419;color:#e6ebf2}
 form{width:min(360px,90vw);padding:30px 24px;border-radius:22px;background:#1a1f27;border:1px solid #262c36;text-align:center}
 img{width:72px;height:72px}h1{font-size:19px;margin:12px 0 4px}p{color:#8b95a5;font-size:13.5px;margin:0 0 18px;line-height:1.6}
@@ -63,7 +63,7 @@ input{width:100%;padding:14px;border-radius:12px;border:1px solid #2f3846;backgr
 button{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:0;background:linear-gradient(90deg,#22c55e,#3b82f6);color:#fff;font-size:16px;font-weight:800}
 .err{color:#f87171;font-size:13px;margin-top:10px;min-height:1.4em}
 </style></head><body><form method="POST" action="/app/login">
-<img src="/app/assets/logo.png" alt=""><h1>MC Server Manager</h1>
+<img src="/app/assets/logo.png" alt=""><h1>Shardhub</h1>
 <p>${hasCode ? 'アプリで決めた「秘密のコード」を入れてください。' : 'まだ秘密のコードが決まっていません。パソコンのアプリの「設定 → スマホ・連携」で決めてください。'}</p>
 ${hasCode ? '<input name="code" type="password" inputmode="text" autocomplete="current-password" autofocus required maxlength="32"><button>ひらく</button>' : ''}
 <div class="err">${msg || ''}</div></form></body></html>`;
@@ -243,7 +243,7 @@ class WebPanel {
     if (!this._authed(req, w)) {
       if (url.pathname.startsWith('/api/')) return json(401, { error: 'unauthorized' });
       res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end('<meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:20px">MC Server Manager: アプリの「設定 → スマホから操作」に出ているURL(合言葉つき)を開いてください。</p>');
+      return res.end('<meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:20px">Shardhub: アプリの「設定 → スマホから操作」に出ているURL(合言葉つき)を開いてください。</p>');
     }
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };

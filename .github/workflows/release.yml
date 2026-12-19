@@ -49,9 +49,9 @@ jobs:
         run: |
           TAG="v$VERSION"
           NOTES=notes.md
-          if [ -f "docs/release-notes/$TAG.md" ]; then cp "docs/release-notes/$TAG.md" "$NOTES"; else echo "MC Server Manager $TAG" > "$NOTES"; fi
+          if [ -f "docs/release-notes/$TAG.md" ]; then cp "docs/release-notes/$TAG.md" "$NOTES"; else echo "Shardhub $TAG" > "$NOTES"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release/*.zip release/*.exe release/app.asar --clobber
           else
-            gh release create "$TAG" release/*.zip release/*.exe release/app.asar --title "MC Server Manager $TAG" --notes-file "$NOTES"
+            gh release create "$TAG" release/*.zip release/*.exe release/app.asar --title "Shardhub $TAG" --notes-file "$NOTES"
           fi
