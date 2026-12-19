@@ -23,14 +23,24 @@ VIAddVersionKey /LANG=0 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=0 "CompanyName" "kengo Studio"
 VIAddVersionKey /LANG=0 "LegalCopyright" "kengo Studio"
 
+!ifndef BUILD
+  !define BUILD "0"
+!endif
+
 Section
-  IfFileExists "$INSTDIR\.ready" run
+  ; 同じバージョンでも、ビルドが違えば展開し直す
+  IfFileExists "$INSTDIR\.ready" 0 extract
+  FileOpen $1 "$INSTDIR\.ready" r
+  FileRead $1 $2
+  FileClose $1
+  StrCmp $2 "${VERSION}-${BUILD}" run extract
+  extract:
   ; 初回: 小さな案内を出しながら展開する
   Banner::show "MC Server Manager を準備しています… (初回だけ少しかかります)"
   SetOutPath "$INSTDIR"
   File /r "${SRCDIR}\*.*"
   FileOpen $0 "$INSTDIR\.ready" w
-  FileWrite $0 "${VERSION}"
+  FileWrite $0 "${VERSION}-${BUILD}"
   FileClose $0
   Banner::destroy
   run:

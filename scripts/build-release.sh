@@ -30,7 +30,7 @@ if command -v makensis >/dev/null 2>&1; then
   ICON="$PWD/renderer/assets/icon.ico"
   SRC="$PWD/$OUT/MC Server Manager"
   makensis -V2 -DVERSION="$VERSION" -DSRCDIR="$SRC" -DICON="$ICON" -DOUTFILE="$PWD/$OUT/MC-Server-Manager-v$VERSION-Setup.exe" scripts/installer.nsi
-  makensis -V2 -DVERSION="$VERSION" -DSRCDIR="$SRC" -DICON="$ICON" -DOUTFILE="$PWD/$OUT/MC-Server-Manager-v$VERSION-Portable.exe" scripts/portable.nsi
+  makensis -V2 -DVERSION="$VERSION" -DSRCDIR="$SRC" -DICON="$ICON" -DBUILD="$(date +%s)" -DOUTFILE="$PWD/$OUT/MC-Server-Manager-v$VERSION-Portable.exe" scripts/portable.nsi
 fi
 rm -rf "$OUT/src-app"
 echo "done:"; ls -l "$OUT"/*.zip "$OUT"/*.exe "$OUT"/app.asar 2>/dev/null
