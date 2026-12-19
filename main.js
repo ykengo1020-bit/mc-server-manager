@@ -546,6 +546,8 @@ app.whenReady().then(() => {
   handle('aikarFlags', () => more.aikarFlags());
   handle('setAikar', (id, on) => more.setAikar(id, !!on));
   handle('installChunky', (id) => busyTask(() => more.installChunky(id)));
+  handle('sparkStatus', (id) => more.sparkStatus(id));
+  handle('installSpark', (id) => busyTask(() => more.installSpark(id)));
   handle('setFolder', (ids, folder) => more.setFolder(ids, folder));
   handle('renameFolder', (a, b) => more.renameFolder(a, b));
   handle('toggleFolder', (name, collapsed) => more.toggleFolder(name, collapsed));
@@ -668,6 +670,23 @@ app.whenReady().then(() => {
   });
   // バニラのアイテムの絵 (パソコンの Minecraft から読む)
   handle('itemTextures', (list) => require('./src/textures').textures(list));
+  // 見た目のプリセットをファイルに書き出す / 読み込む
+  handle('exportTheme', async (theme) => {
+    const name = String((theme && theme.name) || 'theme').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+    const r = await dialog.showSaveDialog(win, { title: tr('見た目のプリセットを書き出す'), defaultPath: path.join(app.getPath('desktop'), `${name}.shardtheme`), filters: [{ name: 'Shardhub theme', extensions: ['shardtheme'] }] });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, JSON.stringify({ ...theme, type: 'shardhub-theme', v: 1 }, null, 2));
+    return r.filePath;
+  });
+  handle('importTheme', async () => {
+    const r = await dialog.showOpenDialog(win, { title: tr('見た目のプリセットを読み込む'), properties: ['openFile'], filters: [{ name: 'Shardhub theme', extensions: ['shardtheme', 'json'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const st = fs.statSync(r.filePaths[0]);
+    if (st.size > 64 * 1024) throw new Error('ファイルが大きすぎます');
+    const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+    if (!j || j.type !== 'shardhub-theme') throw new Error('Shardhub の見た目のファイルではありません');
+    return j;
+  });
   // アイコン用の画像を選ぶ (切り取りはアプリの画面で行う)
   handle('pickImage', async () => {
     const r = await dialog.showOpenDialog(win, { title: tr('アイコンにする画像を選択'), properties: ['openFile'], filters: [{ name: tr('画像'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico'] }] });

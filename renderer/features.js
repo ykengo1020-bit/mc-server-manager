@@ -102,7 +102,7 @@ function openFeatures() {
     const cur = list.querySelector('.fe-item.sel');
     if (cur) cur.scrollIntoView({ block: 'nearest' });
   });
-  const closeModal = openModal(h('div', { class: 'modal wide fe-modal' },
+  const closeModal = openModal(h('div', { class: 'modal wide fe-modal', 'data-backdrop': 'close' },
     h('div', { class: 'fe-head' }, ic('grid', 18), h('b', {}, '機能一覧'), h('span', { class: 'hint' }, `${FEATURES.length}個 ・ Ctrl+K でいつでも開けます`)),
     q, list));
   const close = () => { closeModal(); featureClose = null; };

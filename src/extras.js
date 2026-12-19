@@ -69,9 +69,9 @@ class Extras {
         this.joinTold.set(id, told);
         this._discord('join', { player: m[1], server: this.label(this._need(id)) });
       }
-    } else if ((m = /\]: (?:\[Not Secure\] )?<(?:[^<>]*?[\s\]])?([A-Za-z0-9_.]{2,16})> (.+)$/.exec(line))) {
+    } else if ((m = Extras.parseChat(line, this.players.get(id)))) {
       // ゲーム内のチャット
-      const msg = m[2].replace(/[\u0000-\u001f\u007f]/g, '').replace(/§[0-9a-fk-or]/gi, '').trim();
+      const msg = m[2].replace(/[\u0000-\u001f\u007f]/g, '').replace(/§[0-9a-fk-or]/gi, '').replace(/&[0-9a-fk-or]/gi, '').trim();
       if (msg) this._discord('chat', { player: m[1], message: msg.slice(0, 1500), server: this.label(this._need(id)) });
     } else if ((m = /\]: ([A-Za-z0-9_.]{2,16}) (left the game|lost connection)/.exec(line))) {
       const set = this.players.get(id);
@@ -575,6 +575,25 @@ class Extras {
     this._flushDiscord();
   }
 
+  /**
+   * ログの1行からチャットを取り出す。[プレイヤー名, 発言] を返す。
+   *   <Steve> こんにちは              (バニラ・Paper・Fabric・Forge)
+   *   [Not Secure] <Steve> こんにちは  (署名なしチャット)
+   *   <[Admin] Steve> こんにちは       (ランク付き)
+   *   [Admin] Steve: こんにちは / Steve » こんにちは (チャットプラグイン。今いる人の名前のときだけ)
+   */
+  static parseChat(line, online) {
+    const body = /\]: (.*)$/.exec(String(line));
+    if (!body) return null;
+    let t = body[1].replace(/^\[Not Secure\] /, '').replace(/^\[(?:Async Chat Thread[^\]]*|CHAT)\] /i, '');
+    let m = /^<(?:[^<>]*?[\s\]])?([A-Za-z0-9_.]{2,16})> (.+)$/.exec(t);
+    if (m) return m;
+    if (!online || !online.size) return null;
+    m = /^(?:\[[^\]]{1,24}\] ?)*(?:[^\s:»>]{1,16} )?([A-Za-z0-9_.]{2,16}) ?(?::|»|>>|->|>) (.+)$/.exec(t);
+    if (m && online.has(m[1])) return m;
+    return null;
+  }
+
   /** プレイヤーの頭の画像 (名前から) */
   static headUrl(name) { return `https://mc-heads.net/avatar/${encodeURIComponent(name)}/128`; }
 
@@ -588,7 +607,12 @@ class Extras {
         while (this.discordQueue.length && this.discordQueue[0].name === item.name && this.discordQueue[0].avatar === item.avatar && (item.text + '\n' + this.discordQueue[0].text).length <= 1900) {
           item.text += '\n' + this.discordQueue.shift().text;
         }
-        await this.sendDiscord(item.text, null, true, item.name, item.avatar).catch(() => {});
+        await this.sendDiscord(item.text, null, true, item.name, item.avatar).catch(async (err) => {
+          // プレイヤー名・頭の画像で送れなかったときは、ふつうの送り主でもう一度
+          if (item.name) { try { await this.sendDiscord(`**${item.name}**: ${item.text}`, null, true); return; } catch { /* */ } }
+          const now = Date.now();
+          if (!this.discordErrAt || now - this.discordErrAt > 60000) { this.discordErrAt = now; try { this.m._log(PROXY_ID, `[manager] Discordに送れませんでした: ${err.message}`); } catch { /* */ } }
+        });
         await new Promise((r) => setTimeout(r, 1200));
       }
     } finally {

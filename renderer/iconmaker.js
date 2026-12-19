@@ -42,6 +42,19 @@ const ICON_BGS = [
   ['#0f172a', '#1e3a8a'], ['#fde68a', '#f9a8d4'],
 ];
 
+// 文字アイコンのフォント (Windowsに入っているもの。日本語も使えるものを中心に)
+const ICON_FONTS = [
+  ['gothic', 'ゴシック', '"Yu Gothic UI", "Yu Gothic", "Segoe UI", Meiryo, sans-serif', 900],
+  ['round', '丸ゴシック', '"M PLUS Rounded 1c", "Kosugi Maru", "HG丸ｺﾞｼｯｸM-PRO", "Yu Gothic UI", sans-serif', 800],
+  ['mincho', '明朝', '"Yu Mincho", "YuMincho", "HGS明朝E", "MS Mincho", serif', 800],
+  ['kyokasho', '教科書体', '"UD Digi Kyokasho N-B", "UD デジタル 教科書体 N-B", "Yu Mincho", serif', 700],
+  ['pop', 'ポップ', '"HGS創英角ﾎﾟｯﾌﾟ体", "HG創英角ﾎﾟｯﾌﾟ体", "Segoe Print", "Yu Gothic UI", sans-serif', 700],
+  ['pixel', 'ドット', '"MS Gothic", "Consolas", monospace', 700],
+  ['impact', '太字(英)', 'Impact, "Arial Black", "Yu Gothic UI", sans-serif', 400],
+];
+// 全角は1文字、半角は0.6文字くらいの幅として、はみ出さない大きさを決める
+function textEm(t) { let w = 0; for (const ch of t) w += /[\u0000-\u024f]/.test(ch) ? 0.62 : 1; return Math.max(w, 0.62); }
+
 function iconSvg(st, size = 256) {
   const bg = ICON_BGS[st.bg] || ICON_BGS[0];
   const fill = bg.length > 1 ? 'url(#g)' : bg[0];
@@ -49,10 +62,11 @@ function iconSvg(st, size = 256) {
   const shadow = st.shadow ? '<filter id="s" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1.2" stdDeviation="1.1" flood-color="#000" flood-opacity=".35"/></filter>' : '';
   let mark;
   if (st.mode === 'text') {
-    const t = String(st.text || '?').slice(0, 3);
-    const fs = t.length >= 3 ? 9 : t.length === 2 ? 11.5 : 15;
+    const t = [...String(st.text || '?')].slice(0, 4).join('');
+    const f = ICON_FONTS.find((x) => x[0] === st.font) || ICON_FONTS[0];
+    const fs = Math.min(15, 19 / textEm(t));
     const esc = t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    mark = `<text x="12" y="12.6" text-anchor="middle" dominant-baseline="middle" font-family="Segoe UI Variable, Segoe UI, Yu Gothic UI, Meiryo, sans-serif" font-weight="900" font-size="${fs}" fill="${fg}"${st.shadow ? ' filter="url(#s)"' : ''}>${esc}</text>`;
+    mark = `<text x="12" y="12.7" text-anchor="middle" dominant-baseline="central" font-family='${f[2]}' font-weight="${st.bold ? 900 : f[3]}" font-size="${fs.toFixed(2)}" fill="${fg}"${st.shadow ? ' filter="url(#s)"' : ''}>${esc}</text>`;
   } else {
     const k = 0.62;
     const off = (24 - 24 * k) / 2;
@@ -93,7 +107,10 @@ function openIconMaker(e) {
   const mini = h('div', { class: 'im-mini' });
   const glyphs = h('div', { class: 'im-glyphs' });
   const bgs = h('div', { class: 'im-bgs' });
-  const text = h('input', { type: 'text', value: st.text, maxlength: 3, class: 'im-text', oninput: () => { st.text = text.value; st.mode = 'text'; draw(); } });
+  const text = h('input', { type: 'text', value: st.text, class: 'im-text', placeholder: '例: 鯖', oninput: (ev) => { if (ev.isComposing) { st.text = text.value; draw(); return; } const v = [...text.value].slice(0, 4).join(''); if (v !== text.value) text.value = v; st.text = v; st.mode = 'text'; draw(); } });
+  text.addEventListener('compositionend', () => { const v = [...text.value].slice(0, 4).join(''); text.value = v; st.text = v; draw(); });
+  st.font = st.font || 'gothic';
+  const fonts = h('div', { class: 'im-fonts' }, ...ICON_FONTS.map(([k, label, fam, w]) => h('button', { type: 'button', 'data-f': k, style: `font-family:${fam};font-weight:${w}`, onclick: () => { st.font = k; st.mode = 'text'; draw(); } }, h('b', {}, (st.text && st.text.trim()) || 'あA'), h('small', {}, label))));
   const tabBtn = (mode, label) => h('button', { class: 'im-tab', 'data-mode': mode, onclick: () => { st.mode = mode; draw(); if (mode === 'image' && !st.imgEl) pickImg(); } }, label);
   const tabs = h('div', { class: 'im-tabs' }, tabBtn('glyph', '絵柄'), tabBtn('text', '文字'), tabBtn('image', '画像'));
   // 画像: 正方形の枠を動かして切り取る
@@ -176,6 +193,8 @@ function openIconMaker(e) {
     tabs.querySelectorAll('.im-tab').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
     glyphs.style.display = st.mode === 'glyph' ? '' : 'none';
     text.parentElement && (text.parentElement.style.display = st.mode === 'text' ? '' : 'none');
+    fonts.style.display = st.mode === 'text' ? '' : 'none';
+    fonts.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.f === st.font); b.querySelector('b').textContent = (st.text && st.text.trim()) || 'あA'; });
     glyphs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === st.glyph));
     bgs.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === st.bg));
     fgBtn.textContent = st.fg === 'dark' ? '絵柄の色: 黒' : '絵柄の色: 白';
@@ -201,7 +220,7 @@ function openIconMaker(e) {
       h('div', { class: 'im-left' }, preview, h('div', { class: 'hint', style: 'text-align:center' }, 'Minecraft のサーバー一覧では'), mini,
         h('button', { class: 'btn small ghost', onclick: () => { st.glyph = keys[Math.floor(Math.random() * keys.length)]; st.bg = Math.floor(Math.random() * ICON_BGS.length); st.mode = 'glyph'; draw(); } }, ic('refresh', 13), 'おまかせ')),
       h('div', { class: 'im-right' },
-        tabs, glyphs, h('div', { class: 'im-textrow' }, h('span', { class: 'hint' }, '1〜3文字'), text), imgPane,
+        tabs, glyphs, h('div', { class: 'im-textrow' }, h('span', { class: 'hint' }, '1〜4文字 (日本語OK)'), text), fonts, imgPane,
         bgLabel, bgs,
         optsRow)),
     h('div', { class: 'footer' },

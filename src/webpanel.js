@@ -70,7 +70,7 @@ ${hasCode ? '<input name="code" type="password" inputmode="text" autocomplete="c
 }
 
 // スマホのブラウザでは使えない(パソコンの画面にダイアログが出てしまう)もの
-const REMOTE_BLOCK = /^(pick|open(?!Url)|show|setIcon$|reloadWindow$|quitApp$|exportMrpack$|importServer$|addAddonFiles$|createShortcut)/;
+const REMOTE_BLOCK = /^(pick|open(?!Url)|show|setIcon$|reloadWindow$|quitApp$|exportMrpack$|importServer$|addAddonFiles$|createShortcut|exportTheme$|importTheme$)/;
 
 class WebPanel {
   constructor(manager, extras) {

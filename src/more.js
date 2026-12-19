@@ -422,6 +422,38 @@ class More {
     return { already: false };
   }
 
+  // ======================= ラグ診断 (spark) =======================
+
+  /** spark が使えるか。Paper 1.21 以降は最初から入っている */
+  async sparkStatus(id) {
+    const e = this._need(id);
+    const isPlugin = ['paper', 'spigot', 'purpur'].includes(e.type);
+    const ok = isPlugin || MOD_TYPES.includes(e.type);
+    const folder = path.join(this.m.dirOf(id), isPlugin ? 'plugins' : 'mods');
+    let files = [];
+    try { files = await fsp.readdir(folder); } catch { /* */ }
+    const installed = files.some((f) => /^spark.*\.jar$/i.test(f));
+    const v = /^(\d+)\.(\d+)/.exec(e.mcVersion || '') || [];
+    const builtin = e.type === 'paper' && (Number(v[1]) > 1 || (Number(v[1]) === 1 && Number(v[2]) >= 21));
+    return { supported: ok, installed: installed || builtin, builtin, type: e.type };
+  }
+
+  async installSpark(id) {
+    const e = this._need(id);
+    const st = await this.sparkStatus(id);
+    if (!st.supported) throw new Error('Paper / Spigot / Fabric / Forge / NeoForge で使えます');
+    if (st.installed) return { already: true };
+    const isPlugin = ['paper', 'spigot', 'purpur'].includes(e.type);
+    const folder = path.join(this.m.dirOf(id), isPlugin ? 'plugins' : 'mods');
+    const loaders = isPlugin ? ['paper', 'spigot', 'bukkit'] : [e.type];
+    const m = await providers.modrinthLatest('spark', { loaders, gameVersions: [e.mcVersion] });
+    if (!m) throw new Error(`spark の ${e.mcVersion} 版が見つかりませんでした`);
+    await fsp.mkdir(folder, { recursive: true });
+    this.m._task('spark をダウンロード中...');
+    await download(m.url, path.join(folder, m.filename), this.m._progress('spark'));
+    return { already: false };
+  }
+
   // ======================= 10. フォルダ =======================
 
   setFolder(ids, folder) {

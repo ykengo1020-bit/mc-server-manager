@@ -24,9 +24,9 @@ function welcomeFeatures() {
   // 試したあと、右下の「ようこそ画面に戻る」からまた開ける
   const go = (fn) => () => { closeWelcome(); showBackChip(); setTimeout(fn, 380); };
   return [
-    { icon: 'copy', c: '#1bd96a', title: 'ランチャーからコピー', text: 'Modrinth App・CurseForge・GDLauncher などで遊んでいるMODの組み合わせを、そのままサーバーにできます。', on: go(() => openLauncherImport()) },
+    { icon: 'copy', c: '#1bd96a', title: 'ランチャーからコピー', text: 'Modrinth App・CurseForge・GDLauncher などで遊んでいるMODの組み合わせを、そのままサーバーにできます。', on: go(() => openLauncherImport(false, () => showWelcome(true))) },
     { icon: 'share', c: '#f5a524', title: '友達にMODを渡す', text: 'サーバーと同じMODを、友達がワンクリックで入れられるファイルを作ります。同じWi-Fiならリンクを送るだけ。', on: modServers.length ? go(() => chooseServerFor('友達にMODを渡す', modServers, (e) => openExportPack(e))) : null, off: 'MODサーバーを作ると使えます' },
-    { icon: 'globe', c: '#4c9dff', title: 'シングルのワールドを持ってくる', text: 'ひとりで遊んでいたワールドを、サーバーのワールドと入れ替えられます。今のワールドは自動でバックアップ。', on: servers.length ? go(() => chooseServerFor('シングルのワールドを持ってくる', servers, (e) => openWorldImport(e))) : null, off: 'サーバーを作ると使えます' },
+    { icon: 'globe', c: '#4c9dff', title: 'シングルのワールドを持ってくる', text: 'ひとりで遊んでいたワールドを、サーバーのワールドと入れ替えられます。今のワールドは自動でバックアップ。', on: servers.length ? go(() => chooseServerFor('シングルのワールドを持ってくる', servers, (e) => openWorldImport(e, false, () => showWelcome(true)))) : null, off: 'サーバーを作ると使えます' },
     { icon: 'phone', c: '#a78bfa', title: 'スマホ・別のPCから操作', text: '秘密のコードを決めると、同じWi-Fiのスマホや別のパソコンのブラウザで、このアプリと同じ画面が使えます。', on: go(() => { ui.view = 'settings'; ui.setPage = 'remote'; renderSidebar(); renderMain(); }) },
     { icon: 'palette', c: '#ec4899', title: 'アイコンを作る', text: '絵柄と背景の色を選ぶだけで、サーバーのアイコンが作れます。Minecraftのサーバー一覧にも出ます。', on: servers.length ? go(() => chooseServerFor('アイコンを作る', servers, (e) => openIconMaker(e))) : null, off: 'サーバーを作ると使えます' },
     { icon: 'grid', c: '#34d399', title: '機能一覧', text: 'できることを全部並べて、検索できます。押すとその画面に飛びます。サイドバーの「機能一覧」か Ctrl+K で開けます。', on: go(() => openFeatures()) },
@@ -85,6 +85,8 @@ function showWelcome(force) {
       h('div', { class: 'wc-grid' }, ...cards),
       h('div', { class: 'wc-foot' },
         h('button', { class: 'btn primary', onclick: closeWelcome }, 'はじめる'))));
+  welcomeEl.addEventListener('mousedown', (ev) => { welcomeEl._down = ev.target === welcomeEl; });
+  welcomeEl.addEventListener('click', (ev) => { if (ev.target === welcomeEl && welcomeEl._down) closeWelcome(); });
   document.body.append(welcomeEl);
   requestAnimationFrame(() => { welcomeEl.classList.add('show'); if (!document.documentElement.dataset.motion || document.documentElement.dataset.motion !== 'off') confetti(bits); });
   const onKey = (ev) => { if (!welcomeEl) { document.removeEventListener('keydown', onKey); return; } if (ev.key === 'Escape') closeWelcome(); };

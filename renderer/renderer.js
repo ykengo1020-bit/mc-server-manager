@@ -410,8 +410,10 @@ function renderMain() {
   main.replaceChildren(
     h('div', { id: 'srv-head' }, renderHeader(e)),
     h('div', { id: 'srv-banners' }, renderBanners(e)),
-    h('div', { class: 'tabs' }, tabs.map(([t, label, icon]) =>
-      h('div', { class: `tab ${ui.tab === t ? 'active' : ''}`, onclick: () => { ui.tab = t; renderMain(); } }, ic(icon, 15), label))),
+    h('div', { class: 'tabs-row' },
+      h('div', { class: 'tabs' }, tabs.map(([t, label, icon]) =>
+        h('div', { class: `tab ${ui.tab === t ? 'active' : ''}`, onclick: () => { ui.tab = t; renderMain(); } }, ic(icon, 15), label))),
+      noticeButton(e)),
     h('div', { id: 'srv-body', class: 'tab-body' }, renderTab(e))
   );
   if (ui.tab === 'console') { const c = $('.console'); if (c) c.scrollTop = c.scrollHeight; }
@@ -432,6 +434,7 @@ function softRender() {
   if (!e || !$('#srv-head')) return renderMain();
   $('#srv-head').replaceChildren(renderHeader(e));
   $('#srv-banners').replaceChildren(...renderBanners(e));
+  { const b = $('#notice-btn'); if (b) b.replaceWith(noticeButton(e)); }
   const input = $('.console-input input');
   if (input) {
     input.disabled = e.status === 'stopped';
@@ -457,7 +460,7 @@ function renderTab(e) {
     case 'addons': return renderAddons(e);
     case 'actions': return e.isHub ? h('div', { class: 'stack' }, hubMenuCard(e), renderActions(e)) : renderActions(e);
     case 'settings': return renderServerSettings(e);
-    case 'stats': return renderStats(e);
+    case 'stats': return h('div', { class: 'stats-wrap' }, typeof renderLagCard === 'function' ? renderLagCard(e) : null, renderStats(e));
     case 'files': return renderFiles(e);
     case 'backups': return renderBackups(e);
     case 'schedule': return renderSchedules(e);
@@ -554,14 +557,47 @@ function isDismissed(key) { return key && (dismissedBanners.has(key) || dismisse
 function dismissBanner(key) {
   if (key.startsWith('s:')) dismissedSession.add(key);
   else { dismissedBanners.add(key); try { localStorage.setItem('mcsm-dismissed', JSON.stringify([...dismissedBanners].slice(-200))); } catch { /* */ } }
-  const e = ui.selected && findEntry(ui.selected);
-  if (e && $('#srv-banners')) $('#srv-banners').replaceChildren(...renderBanners(e));
+  refreshNotices();
+  const b = $('#notice-btn'); if (b) { b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); }
 }
+let bannerShowAll = false;
 function banner(key, cls, ...kids) {
-  if (isDismissed(key)) return null;
-  return h('div', { class: `banner slim ${cls || ''}` }, ...kids,
-    key ? h('button', { class: 'banner-x', title: '閉じる', onclick: () => dismissBanner(key) }, ic('x', 13)) : null);
+  const gone = isDismissed(key);
+  if (gone && !bannerShowAll) return null;
+  const el = h('div', { class: `banner slim ${cls || ''} ${gone ? 'dismissed' : ''}` }, ...kids,
+    key && !bannerShowAll ? h('button', { class: 'banner-x', title: '閉じる', onclick: () => dismissBanner(key) }, ic('x', 13)) : null,
+    key && bannerShowAll && gone ? h('button', { class: 'btn small ghost nb-restore', onclick: () => { dismissedBanners.delete(key); dismissedSession.delete(key); try { localStorage.setItem('mcsm-dismissed', JSON.stringify([...dismissedBanners])); } catch { /* */ } refreshNotices(); } }, ic('eye', 12), '上にも出す') : null);
+  el.dataset.key = key || '';
+  return el;
 }
+/** タブの右はしの「お知らせ」: 消したものも含めて全部見られる */
+function allBanners(e) { bannerShowAll = true; try { return renderBanners(e); } finally { bannerShowAll = false; } }
+function noticeButton(e) {
+  const list = allBanners(e);
+  const warn = list.filter((b) => !b.classList.contains('info')).length;
+  const btn = h('button', { id: 'notice-btn', class: `notice-btn ${warn ? 'warn' : ''}`, title: 'お知らせ', onclick: (ev) => { ev.stopPropagation(); toggleNotices(e); } },
+    ic(warn ? 'alert' : 'bell', 15), 'お知らせ', list.length ? h('span', { class: 'nb-count' }, String(list.length)) : null);
+  return btn;
+}
+function toggleNotices(e) {
+  const old = $('#notice-pop'); if (old) { old.remove(); return; }
+  const list = allBanners(e);
+  const pop = h('div', { id: 'notice-pop', onclick: (ev) => ev.stopPropagation() },
+    h('div', { class: 'np-head' }, ic('bell', 15), h('b', {}, 'お知らせ'), h('span', { class: 'hint' }, `${list.length}件`)),
+    list.length ? h('div', { class: 'np-list' }, ...list) : h('div', { class: 'hint np-empty' }, 'いまお知らせはありません'));
+  document.body.append(pop);
+  const r = $('#notice-btn').getBoundingClientRect();
+  pop.style.top = (r.bottom + 6) + 'px';
+  pop.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+}
+function refreshNotices() {
+  const e = ui.selected && findEntry(ui.selected);
+  if (!e) return;
+  if ($('#srv-banners')) $('#srv-banners').replaceChildren(...renderBanners(e));
+  const b = $('#notice-btn'); if (b) b.replaceWith(noticeButton(e));
+  if ($('#notice-pop')) { $('#notice-pop').remove(); toggleNotices(e); }
+}
+window.addEventListener('click', () => { const p = $('#notice-pop'); if (p) p.remove(); });
 
 function renderBanners(e) {
   const out = [];
@@ -1620,8 +1656,19 @@ function confirmMove(e, toStandalone) {
 
 // ===================== モーダル =====================
 
+// 後ろのぼかしたところを押したら、キャンセルと同じ動きで閉じる(読み込み中の画面などボタンがないものは閉じない)
+const CANCEL_RE = /^(キャンセル|閉じる|一覧に戻る|Cancel|Close|Back to the list)$/;
+function backdropCancel(content, close) {
+  if (content.dataset && content.dataset.backdrop === 'close') { close(); return; }
+  const btns = [...content.querySelectorAll('.footer button, .modal-close, [data-cancel]')];
+  const b = btns.find((x) => x.hasAttribute('data-cancel')) || btns.reverse().find((x) => CANCEL_RE.test((x.textContent || '').trim()));
+  if (b && !b.disabled) b.click();
+}
 function openModal(content) {
   const overlay = h('div', { class: 'overlay' }, content);
+  let downOnBack = false;
+  overlay.addEventListener('mousedown', (ev) => { downOnBack = ev.target === overlay; });
+  overlay.addEventListener('click', (ev) => { if (ev.target === overlay && downOnBack) backdropCancel(content, () => overlay.remove()); downOnBack = false; });
   $('#modal-root').append(overlay);
   return () => overlay.remove();
 }
@@ -1744,17 +1791,41 @@ function openAddServer({ standalone } = {}) {
       await loadLogs(n);
     });
   });
+  // 「ほかのページから移す」: ハブ ⇄ 単体
+  const toStandalone = standalone;
+  const movable = (ui.data.servers || []).filter((x) => x.id !== PROXY_ID && !x.isHub && (toStandalone ? !x.standalone : x.standalone) && (toStandalone || !['vanilla', 'spigot'].includes(x.type)));
+  const moveBox = h('div', { class: 'add-move', style: 'display:none' },
+    h('p', { class: 'hint' }, toStandalone ? 'ハブにあるサーバーを、直接入る単体サーバーにします。ワールドやMODはそのままです。' : '単体サーバーを、ハブ(/server で移動)につなげます。ワールドやMODはそのままです。'),
+    !toStandalone && noHub ? h('div', { class: 'hint' }, ic('info', 13), ' ハブネットワークがまだないので、先にハブを作ってください。') :
+      movable.length ? h('div', { class: 'wc-pick-list' }, ...movable.map((x) => h('button', { class: 'wc-pick-row', onclick: () => { close(); confirmMove(x, toStandalone); } },
+        serverAvatar(x, 34),
+        h('div', { class: 'ln-main' }, h('div', { class: 'ln-name' }, nameOf(x)), h('div', { class: 'ln-sub' }, `${typeInfo(x.type).label} ${x.mcVersion}`)),
+        h('span', { class: 'tag' }, ic(toStandalone ? 'plug' : 'network', 12), toStandalone ? '単体に移す' : 'ハブに移す'))))
+        : h('div', { class: 'hint' }, toStandalone ? 'ハブに移せるサーバーはありません。' : '単体のページに、ハブへ移せるサーバーはありません。'));
+  const createParts = [];
+  const addTabs = h('div', { class: 'seg add-tabs' });
+  const setAddTab = (t) => {
+    addTabs.replaceChildren(
+      h('button', { type: 'button', class: `seg-btn ${t === 'new' ? 'on' : ''}`, onclick: () => setAddTab('new') }, ic('plus', 14), '新しく作る'),
+      h('button', { type: 'button', class: `seg-btn ${t === 'move' ? 'on' : ''}`, onclick: () => setAddTab('move') }, ic(toStandalone ? 'plug' : 'network', 14), toStandalone ? 'ハブのサーバーを単体に移す' : '単体のサーバーをハブに移す', movable.length ? h('span', { class: 'ps-count' }, String(movable.length)) : null));
+    for (const el of createParts) el.style.display = t === 'new' ? '' : 'none';
+    moveBox.style.display = t === 'move' ? '' : 'none';
+  };
+  const p1 = h('div', { class: 'field-row' }, names.el);
+  const p2 = h('div', { class: 'field' }, h('label', {}, '種類'), type.el);
+  const p3 = h('div', { class: 'field' }, h('label', {}, '接続方法'), mode.el, note);
+  const p4 = h('div', { class: 'field' }, h('label', {}, 'バージョン'), ver.el);
+  createParts.push(p1, p2, p3, p4, ...[].concat(mem.el), ok);
   close = openModal(h('div', { class: 'modal wide scroll' },
     h('h2', {}, ic('plus', 18), 'サーバーを追加'),
-    h('div', { class: 'field-row' }, names.el),
-    h('div', { class: 'field' }, h('label', {}, '種類'), type.el),
-    h('div', { class: 'field' }, h('label', {}, '接続方法'), mode.el, note),
-    h('div', { class: 'field' }, h('label', {}, 'バージョン'), ver.el),
+    addTabs, moveBox,
+    p1, p2, p3, p4,
     mem.el,
     h('div', { class: 'footer' },
       h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); openModpackImport(); } }, ic('package', 14), 'modpack(zip)から作る'),
       h('button', { class: 'btn ghost', onclick: () => { close(); openLauncherImport(); } }, ic('copy', 14), 'ランチャーからコピー'),
       h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+  setAddTab('new');
   names.focus();
 }
 
@@ -1876,7 +1947,7 @@ function ago(ms) {
   return d <= 0 ? '今日' : d === 1 ? '昨日' : d < 30 ? `${d}日前` : d < 365 ? `${Math.floor(d / 30)}か月前` : `${Math.floor(d / 365)}年前`;
 }
 let launcherCache = null;
-async function openLauncherImport(useCache = false) {
+async function openLauncherImport(useCache = false, onCancel = null) {
   const list = h('div', { class: 'ln-list' }, h('div', { class: 'ln-loading' }, h('div', { class: 'spinner' }), 'パソコンの中のランチャーを探しています…'));
   const filterBox = h('div', { class: 'ln-filter' });
   let close;
@@ -1884,7 +1955,7 @@ async function openLauncherImport(useCache = false) {
     const dir = await api.pickInstanceFolder();
     if (!dir) return;
     close();
-    openModpackImport(null, { dir, onBack: () => openLauncherImport(true), hint: { launcher: 'folder' } });
+    openModpackImport(null, { dir, onBack: () => openLauncherImport(true, onCancel), hint: { launcher: 'folder' } });
   };
   close = openModal(h('div', { class: 'modal wide scroll ln-modal' },
     h('h2', {}, ic('copy', 18), 'ランチャーからMOD構成をコピー'),
@@ -1892,7 +1963,8 @@ async function openLauncherImport(useCache = false) {
     filterBox, list,
     h('div', { class: 'footer' },
       h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: pickFolder }, ic('folder', 14), 'フォルダを自分で選ぶ'),
-      h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'))));
+      onCancel ? h('button', { class: 'btn ghost', onclick: () => { close(); onCancel(); } }, ic('arrowLeft', 14), 'ようこそ画面に戻る') : null,
+      h('button', { class: 'btn ghost', onclick: () => { close(); if (onCancel) onCancel(); } }, 'キャンセル'))));
   let items = [];
   if (useCache && launcherCache) items = launcherCache;
   else { try { items = await api.scanLaunchers(); launcherCache = items; } catch (e) { toast(cleanError(e), true); } }
@@ -1911,7 +1983,7 @@ async function openLauncherImport(useCache = false) {
       const ti = it.type ? typeInfo(it.type) : null;
       const bad = it.type === 'quilt';
       return h('button', { class: `ln-row ${bad ? 'bad' : ''}`, style: `animation-delay:${Math.min(i, 12) * 30}ms`, disabled: bad, title: it.gameDir,
-        onclick: () => { close(); openModpackImport(null, { dir: it.gameDir, onBack: () => openLauncherImport(true), hint: { name: it.name, launcher: it.launcher, mcVersion: it.mcVersion, type: it.type, loaderVersion: it.loaderVersion } }); } },
+        onclick: () => { close(); openModpackImport(null, { dir: it.gameDir, onBack: () => openLauncherImport(true, onCancel), hint: { name: it.name, launcher: it.launcher, mcVersion: it.mcVersion, type: it.type, loaderVersion: it.loaderVersion } }); } },
         launcherBadge(it.launcher),
         h('div', { class: 'ln-main' },
           h('div', { class: 'ln-name' }, it.name),
@@ -2137,7 +2209,8 @@ async function makeShortcuts() {
 
 // ===================== イベント =====================
 
-api.on('logs', (id, lines) => appendLogs(id, lines));
+const logTaps = new Set();
+api.on('logs', (id, lines) => { appendLogs(id, lines); for (const f of logTaps) { try { f(id, lines); } catch { /* */ } } });
 api.on('task', (msg) => taskMessage(msg));
 api.on('status', (id, status) => {
   if (id === PROXY_ID && status === 'running' && ui.firewall && ui.firewall.supported && !ui.firewall.open && !localStorage.getItem('fwAsked')) {

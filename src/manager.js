@@ -164,20 +164,26 @@ class Manager extends EventEmitter {
       const a = patch.appearance || {};
       const hex = (v) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v) : null);
       const num = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
-      const c = a.custom || {};
+      const presetId = (v) => (/^[a-z0-9-]{1,24}$/.test(String(v || '')) ? String(v) : 'default');
+      const clean = (c = {}) => ({
+        font: ['', 'system', 'yugothic', 'meiryo', 'bizud', 'mono', 'rounded'].includes(c.font) ? c.font : '',
+        fontSize: num(c.fontSize, 12, 17, 14),
+        accent: hex(c.accent), bg: hex(c.bg), panel: hex(c.panel), text: hex(c.text),
+        radius: num(c.radius, 0, 24, 14),
+        speed: ['on', 'fast', 'off'].includes(c.speed) ? c.speed : 'on',
+        glass: num(c.glass, 0, 100, 0),
+        blur: num(c.blur, 0, 40, 16),
+        wallpaper: ['none', 'aurora', 'sunset', 'grid', 'dots'].includes(c.wallpaper) ? c.wallpaper : 'none',
+      });
+      const users = Array.isArray(a.userPresets) ? a.userPresets.slice(0, 30) : [];
       patch.appearance = {
-        preset: /^[a-z0-9-]{1,24}$/.test(String(a.preset || '')) ? a.preset : 'default',
+        preset: presetId(a.preset),
         customOn: !!a.customOn,
-        custom: {
-          font: ['', 'system', 'yugothic', 'meiryo', 'bizud', 'mono', 'rounded'].includes(c.font) ? c.font : '',
-          fontSize: num(c.fontSize, 12, 17, 14),
-          accent: hex(c.accent), bg: hex(c.bg), panel: hex(c.panel), text: hex(c.text),
-          radius: num(c.radius, 0, 24, 14),
-          speed: ['on', 'fast', 'off'].includes(c.speed) ? c.speed : 'on',
-          glass: num(c.glass, 0, 100, 0),
-          blur: num(c.blur, 0, 40, 16),
-          wallpaper: ['none', 'aurora', 'sunset', 'grid', 'dots'].includes(c.wallpaper) ? c.wallpaper : 'none',
-        },
+        custom: clean(a.custom || {}),
+        active: /^user:[a-z0-9]{1,16}$/.test(String(a.active || '')) ? a.active : null,
+        userPresets: users.filter((u) => u && /^[a-z0-9]{1,16}$/.test(String(u.id || ''))).map((u) => ({
+          id: String(u.id), name: String(u.name || 'マイプリセット').replace(/[\r\n]/g, ' ').slice(0, 40), base: presetId(u.base), custom: clean(u.custom || {}),
+        })),
       };
     }
     if (patch.lite !== undefined) patch.lite = !!patch.lite;

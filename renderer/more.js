@@ -275,17 +275,18 @@ function openShareResult(e, info) {
 // ===================== シングルのワールドを持ってくる =====================
 
 let worldCache = null;
-async function openWorldImport(e, useCache = false) {
+async function openWorldImport(e, useCache = false, onCancel = null) {
   const list = h('div', { class: 'wd-list' }, h('div', { class: 'ln-loading' }, h('div', { class: 'spinner' }), 'パソコンの中のワールドを探しています…'));
   let close;
-  const choose = (w) => { close(); confirmWorld(e, w); };
+  const choose = (w) => { close(); confirmWorld(e, w, onCancel); };
   close = openModal(h('div', { class: 'modal wide scroll wd-modal' },
     h('h2', {}, ic('globe', 18), 'シングルのワールドを持ってくる'),
     h('p', { class: 'hint' }, `選んだワールドを「${nameOf(e)}」のワールドと入れ替えます。今のワールドは自動でバックアップするので、あとから戻せます。`),
     list,
     h('div', { class: 'footer' },
       h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: async () => { const w = await api.pickWorldFolder().catch((err) => { toast(cleanError(err), true); return null; }); if (w) choose(w); } }, ic('folder', 14), 'フォルダを自分で選ぶ'),
-      h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'))));
+      onCancel ? h('button', { class: 'btn ghost', onclick: () => { close(); onCancel(); } }, ic('arrowLeft', 14), 'ようこそ画面に戻る') : null,
+      h('button', { class: 'btn ghost', onclick: () => { close(); if (onCancel) onCancel(); } }, 'キャンセル'))));
   let items = [];
   if (useCache && worldCache) items = worldCache;
   else { try { items = await api.scanWorlds(); worldCache = items; } catch (err) { toast(cleanError(err), true); } }
@@ -307,7 +308,7 @@ const statusOf = (id) => ((findEntry(id) || {}).status || 'stopped');
 function verNum(v) { const m = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(v || '')); return m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : null; }
 function verCmp(a, b) { const x = verNum(a); const y = verNum(b); if (!x || !y) return 0; for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; }
 
-async function confirmWorld(e, w) {
+async function confirmWorld(e, w, onCancel = null) {
   const running = statusOf(e.id) !== 'stopped';
   const newer = w.version && verCmp(w.version, e.mcVersion) > 0;
   const older = w.version && verCmp(w.version, e.mcVersion) < 0;
@@ -322,7 +323,7 @@ async function confirmWorld(e, w) {
       h('div', { class: 'cf-item-text' }, h('div', { class: 'cf-item-title' }, w.name), h('div', { class: 'hint' }, `${w.version || 'バージョン不明'} → ${nameOf(e)} (${e.mcVersion})`))],
     body,
   });
-  if (!ok) { openWorldImport(e, true); return; }
+  if (!ok) { openWorldImport(e, true, onCancel); return; }
   runTask(`ワールド「${w.name}」に入れ替え中`, async () => {
     if (statusOf(e.id) !== 'stopped') {
       await api.stop(e.id);
@@ -427,12 +428,42 @@ function renderWebCard() {
         h('button', { class: 'btn small ghost', onclick: async () => { draw(await api.resetWebToken()); toast('合言葉を変えました。前のURLは使えなくなります'); } }, ic('refresh', 13), '合言葉を変える')),
       st.enabled && st.token ? h('div', { class: 'web-urls' },
         h('div', { class: 'hint' }, 'かんたん版(起動・停止・コンソールだけ): スマホのブラウザでこのURLを開いてください。'),
-        urls.map((u) => h('div', { class: 'row-btns' }, h('code', { class: 'url' }, u),
-          h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー')))) : null,
+        urlListWithQr(urls)) : null,
       renderFullRemote(st, draw));
   };
   api.webStatus().then(draw).catch((err) => body.replaceChildren(cleanError(err)));
   return box;
+}
+
+// QRコード (renderer/vendor/qrcode.js を使う)
+function qrSvg(text, px = 200) {
+  if (typeof qrcode !== 'function') return null;
+  const qr = qrcode(0, 'M');
+  qr.addData(text); qr.make();
+  const n = qr.getModuleCount(); const q = 3; const all = n + q * 2;
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + q} ${r + q}h1v1h-1z`;
+  const el = document.createElement('div');
+  el.className = 'qr';
+  el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${all} ${all}" width="${px}" height="${px}" shape-rendering="crispEdges"><rect width="${all}" height="${all}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  return el;
+}
+// 家のWi-Fiでよく使う住所(192.168.x / 10.x)を先にする
+const bestUrl = (urls) => urls.find((u) => /\/\/192\.168\./.test(u)) || urls.find((u) => /\/\/10\./.test(u)) || urls.find((u) => !/localhost|127\.0/.test(u)) || urls[0];
+function urlListWithQr(urls) {
+  if (!urls.length) return null;
+  let cur = bestUrl(urls);
+  const qrBox = h('div', { class: 'qr-box' });
+  const rows = h('div', { class: 'qr-rows' });
+  const draw = () => {
+    const q = qrSvg(cur, 168);
+    qrBox.replaceChildren(...(q ? [q, h('div', { class: 'hint qr-cap' }, ic('phone', 12), ' スマホのカメラで読み取る')] : []));
+    rows.replaceChildren(...urls.map((u) => h('div', { class: `row-btns qr-row ${u === cur ? 'on' : ''}` }, h('code', { class: 'url' }, u),
+      h('button', { class: 'btn small ghost', title: 'このURLのQRコードを出す', onclick: () => { cur = u; draw(); } }, ic('grid', 13), 'QR'),
+      h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー'))));
+  };
+  draw();
+  return h('div', { class: 'qr-wrap' }, qrBox, rows);
 }
 
 /** フル機能: 秘密のコードを入れると、アプリと同じ画面がスマホで使える */
@@ -456,8 +487,7 @@ function renderFullRemote(st, redraw) {
       } }, 'コードを消す') : null),
     st.enabled && st.hasCode ? h('div', { class: 'web-urls' },
       h('div', { class: 'hint' }, 'スマホや別のパソコンのブラウザでこのURLを開いて、秘密のコードを入れてください。スマホはホーム画面に追加すると、アプリのように使えます。'),
-      urls.map((u) => h('div', { class: 'row-btns' }, h('code', { class: 'url' }, u),
-        h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー')))) :
+      urlListWithQr(urls)) :
       h('div', { class: 'hint' }, st.enabled ? 'コードを決めると、ここにURLが出ます。' : '上のスイッチをオンにして、コードを決めると使えます。'));
 }
 
