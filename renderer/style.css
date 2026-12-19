@@ -1273,3 +1273,9 @@ html.remote-offline #remote-offline-bar { display: block; position: fixed; left:
 .sidebar-footer { gap: 3px; }
 .sidebar-footer .btn { padding: 7px 6px; font-size: 12px; white-space: nowrap; }
 .sidebar-footer .btn.icon-only { flex: none; width: 30px; justify-content: center; }
+
+/* サイドバーの「機能一覧」: ショートカットのキー表示 */
+#nav .item.nav { display: flex; align-items: center; }
+#nav .item.nav + .item.nav { margin-top: 4px; }
+#nav .item.nav .kbd { margin-left: auto; font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 6px;
+  color: var(--muted, #6b7280); background: rgba(127,127,127,.12); border: 1px solid rgba(127,127,127,.22); letter-spacing: .02em; }

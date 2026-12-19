@@ -293,8 +293,9 @@ async function loadLogs(id) {
 
 // ===================== サイドバー =====================
 
-function navItem({ icon, label, active, onclick }) {
-  return h('div', { class: `item nav ${active ? 'active' : ''}`, onclick }, h('div', { class: 'ico' }, ic(icon, 18)), h('div', { class: 'name' }, label));
+function navItem({ icon, label, active, onclick, kbd }) {
+  return h('div', { class: `item nav ${active ? 'active' : ''}`, onclick }, h('div', { class: 'ico' }, ic(icon, 18)), h('div', { class: 'name' }, label),
+    kbd ? h('span', { class: 'kbd no-tr' }, kbd) : null);
 }
 
 function sidebarItem(e) {
@@ -316,7 +317,8 @@ function renderSidebar() {
       h('button', { class: `ps-btn ${page === pg ? 'on' : ''}`, title: pg === 'hub' ? 'ハブネットワークのページ' : '単体サーバーのページ', onclick: () => switchPage(pg) },
         ic(icon, 14), label, h('span', { class: 'ps-count' }, String(count(pg))))))]));
   $('#nav').replaceChildren(
-    navItem({ icon: 'home', label: 'ホーム (サーバー一覧)', active: ui.view === 'grid', onclick: goHome })
+    navItem({ icon: 'home', label: 'ホーム (サーバー一覧)', active: ui.view === 'grid', onclick: goHome }),
+    navItem({ icon: 'grid', label: '機能一覧', kbd: 'Ctrl+K', onclick: () => { if (typeof openFeatures === 'function') openFeatures(); } })
   );
   const hubPage = page === 'hub';
   $('#lbl-net').style.display = hubPage ? '' : 'none';
