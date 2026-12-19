@@ -1,6 +1,8 @@
 // スマホのブラウザから操作するための小さなWebサーバー (同じWi-Fi / LAN の中だけ)
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const PROXY_ID = 'proxy';
 
@@ -51,6 +53,25 @@ list().catch((e)=>{if(e)app.innerHTML='<div class="err">'+esc(e.message)+'</div>
 </script></body></html>`;
 }
 
+function loginPage(msg, hasCode) {
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MC Server Manager</title><meta name="theme-color" content="#111419"><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Segoe UI",sans-serif;background:#111419;color:#e6ebf2}
+form{width:min(360px,90vw);padding:30px 24px;border-radius:22px;background:#1a1f27;border:1px solid #262c36;text-align:center}
+img{width:72px;height:72px}h1{font-size:19px;margin:12px 0 4px}p{color:#8b95a5;font-size:13.5px;margin:0 0 18px;line-height:1.6}
+input{width:100%;padding:14px;border-radius:12px;border:1px solid #2f3846;background:#0f1216;color:#fff;font-size:22px;letter-spacing:.3em;text-align:center}
+button{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:0;background:linear-gradient(90deg,#22c55e,#3b82f6);color:#fff;font-size:16px;font-weight:800}
+.err{color:#f87171;font-size:13px;margin-top:10px;min-height:1.4em}
+</style></head><body><form method="POST" action="/app/login">
+<img src="/app/assets/logo.png" alt=""><h1>MC Server Manager</h1>
+<p>${hasCode ? 'アプリで決めた「秘密のコード」を入れてください。' : 'まだ秘密のコードが決まっていません。パソコンのアプリの「設定 → スマホ・連携」で決めてください。'}</p>
+${hasCode ? '<input name="code" type="password" inputmode="text" autocomplete="current-password" autofocus required maxlength="32"><button>ひらく</button>' : ''}
+<div class="err">${msg || ''}</div></form></body></html>`;
+}
+
+// スマホのブラウザでは使えない(パソコンの画面にダイアログが出てしまう)もの
+const REMOTE_BLOCK = /^(pick|open(?!Url)|show|setIcon$|reloadWindow$|quitApp$|exportMrpack$|importServer$|addAddonFiles$|createShortcut)/;
+
 class WebPanel {
   constructor(manager, extras) {
     this.m = manager;
@@ -62,7 +83,111 @@ class WebPanel {
 
   settings() {
     const w = this.m.settings().web || {};
-    return { enabled: !!w.enabled, port: Number(w.port) || 8123, token: w.token || '' };
+    return { enabled: !!w.enabled, port: Number(w.port) || 8123, token: w.token || '', codeHash: w.codeHash || '', salt: w.salt || '' };
+  }
+
+  /** フル機能(アプリと同じ画面)をつなぐ。main.js から呼ぶ */
+  attachFull(opts) {
+    this.full = opts; // { handlers: Map, lang(), look(), rendererDir }
+    this.clients = new Set();
+    this.fails = new Map(); // IP → { n, until }
+  }
+
+  /** アプリからのお知らせ(ログ・状態など)を、つないでいるスマホに流す */
+  broadcast(channel, args) {
+    if (!this.clients || !this.clients.size) return;
+    const data = `data: ${JSON.stringify({ c: channel, a: args })}\n\n`;
+    for (const res of this.clients) { try { res.write(data); } catch { /* */ } }
+  }
+
+  _session(w) { return crypto.createHash('sha256').update(`${w.token}:${w.codeHash}`).digest('base64url'); }
+  _fullAuthed(req, w) {
+    if (!w.codeHash) return false;
+    const c = /(?:^|;\s*)mcsmfull=([^;]+)/.exec(req.headers.cookie || '');
+    const a = Buffer.from(c ? decodeURIComponent(c[1]) : '');
+    const b = Buffer.from(this._session(w));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  async _body(req, limit = 4 * 1024 * 1024) {
+    return new Promise((resolve, reject) => {
+      let size = 0; const chunks = [];
+      req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('error', reject);
+    });
+  }
+
+  async _handleFull(req, res, w, url) {
+    const ip = req.socket.remoteAddress || '';
+    const html = (code, body, headers = {}) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(body); };
+    const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    const p = url.pathname;
+    if (!this.full) return json(404, { error: 'not ready' });
+    // ログインの前でも見えていいもの(ロゴ)
+    if (p === '/app/assets/logo.png') return this._static(res, 'assets/logo.png');
+    if (p === '/app/login' && req.method === 'POST') {
+      const f = this.fails.get(ip) || { n: 0, until: 0 };
+      if (f.until > Date.now()) return html(429, loginPage(`間違いが多いので、${Math.ceil((f.until - Date.now()) / 60000)}分ほど待ってください。`, true));
+      const body = new URLSearchParams(await this._body(req, 4096));
+      const code = String(body.get('code') || '');
+      const hash = crypto.createHash('sha256').update(w.salt + code).digest('hex');
+      const ok = w.codeHash && hash.length === w.codeHash.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(w.codeHash));
+      if (!ok) {
+        f.n += 1;
+        if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }
+        this.fails.set(ip, f);
+        await new Promise((r) => setTimeout(r, 600));
+        return html(401, loginPage('コードが違います。', true));
+      }
+      this.fails.delete(ip);
+      return html(303, '', { Location: '/app/', 'Set-Cookie': `mcsmfull=${encodeURIComponent(this._session(w))}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict` });
+    }
+    if (!this._fullAuthed(req, w)) {
+      if (p.startsWith('/app/rpc/') || p === '/app/events') return json(401, { error: 'unauthorized' });
+      return html(200, loginPage('', !!w.codeHash));
+    }
+    if (p === '/app/logout') return html(303, '', { Location: '/app/', 'Set-Cookie': 'mcsmfull=; Path=/; Max-Age=0' });
+    if (p === '/app/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      res.write('retry: 2000\n\n');
+      this.clients.add(res);
+      const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* */ } }, 20000);
+      req.on('close', () => { clearInterval(ping); this.clients.delete(res); });
+      return undefined;
+    }
+    if (p.startsWith('/app/rpc/') && req.method === 'POST') {
+      const name = p.slice('/app/rpc/'.length);
+      const fn = this.full.handlers.get(name);
+      if (!fn) return json(404, { error: 'unknown' });
+      if (REMOTE_BLOCK.test(name)) return json(200, { error: 'これはパソコンのアプリで操作してください(スマホからは使えません)' });
+      let args = [];
+      try { args = JSON.parse((await this._body(req)) || '{}').args || []; } catch { return json(400, { error: 'bad request' }); }
+      try { return json(200, { result: await fn(...args) }); } catch (err) { return json(200, { error: err && err.message ? err.message : String(err) }); }
+    }
+    if (p === '/app' ) return html(302, '', { Location: '/app/' });
+    if (p === '/app/' || p === '/app/index.html') {
+      let s = fs.readFileSync(path.join(this.full.rendererDir, 'index.html'), 'utf8');
+      const boot = { lang: this.full.lang(), look: this.full.look() };
+      s = s.replace('<head>', `<head><base href="/app/"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><script>window.MCSM_REMOTE=${JSON.stringify(boot)}</script><script src="remote-api.js"></script>`);
+      s = s.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/i, '');
+      return html(200, s);
+    }
+    if (p.startsWith('/app/')) return this._static(res, p.slice('/app/'.length));
+    return json(404, { error: 'not found' });
+  }
+
+  _static(res, rel) {
+    const base = path.resolve(this.full.rendererDir);
+    const file = path.resolve(base, decodeURIComponent(rel));
+    if (!file.startsWith(base + path.sep)) { res.writeHead(403); return res.end(); }
+    const type = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.html': 'text/html', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json', '.mp4': 'video/mp4', '.jpg': 'image/jpeg' }[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    fs.readFile(file, (err, buf) => {
+      if (err) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': type + (/text|javascript|json/.test(type) ? '; charset=utf-8' : ''), 'Cache-Control': 'no-cache' });
+      res.end(buf);
+    });
+    return undefined;
   }
 
   async apply() {
@@ -78,7 +203,7 @@ class WebPanel {
 
   status() {
     const w = this.settings();
-    return { enabled: w.enabled, running: !!this.server, port: w.port, token: w.token, error: this.error || null };
+    return { enabled: w.enabled, running: !!this.server, port: w.port, token: w.token, hasCode: !!w.codeHash, clients: this.clients ? this.clients.size : 0, error: this.error || null };
   }
 
   stop() {
@@ -113,6 +238,7 @@ class WebPanel {
 
   async _handle(req, res, w) {
     const url = new URL(req.url, 'http://x');
+    if (url.pathname === '/app' || url.pathname.startsWith('/app/')) return this._handleFull(req, res, w, url);
     const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
     if (!this._authed(req, w)) {
       if (url.pathname.startsWith('/api/')) return json(401, { error: 'unauthorized' });

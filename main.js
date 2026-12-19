@@ -46,8 +46,10 @@ const startHidden = false;
 let manager = null;
 let closing = false;
 
+let remoteBroadcast = null; // スマホのフル機能につないでいるときに使う
 function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+  if (remoteBroadcast) remoteBroadcast(channel, args);
 }
 
 // ログは量が多いので100msごとにまとめて送る
@@ -354,7 +356,9 @@ async function openFirewall() {
   return firewallStatus();
 }
 
+const handlers = new Map(); // スマホのフル機能からも同じ処理を呼べるように覚えておく
 function handle(channel, fn) {
+  handlers.set(channel, fn);
   ipcMain.handle(channel, async (_e, ...args) => fn(...args));
 }
 
@@ -455,6 +459,8 @@ app.whenReady().then(() => {
   manager.bundledActionsJar = path.join(__dirname, 'bundled', 'MCSMActions.jar');
   const more = new More(manager);
   const web = new WebPanel(manager, extras);
+  web.attachFull({ handlers, lang: () => currentLang(), look: () => currentLook(), rendererDir: path.join(__dirname, 'renderer') });
+  remoteBroadcast = (c, a) => web.broadcast(c, a);
   web.apply().catch((err) => crashLog('[web] ' + err.message));
   handle('exportMrpack', async (id, opts) => {
     const e = manager.entry(id);
@@ -550,7 +556,20 @@ app.whenReady().then(() => {
     await manager.updateServer(id, { dismissProblems: true });
   });
   handle('webStatus', () => web.status());
-  handle('setWeb', async (opts) => { manager.setSettings({ web: { ...(manager.settings().web || {}), ...opts } }); return web.apply(); });
+  handle('setWeb', async (opts = {}) => {
+    const cur = manager.settings().web || {};
+    const next = { ...cur };
+    if (opts.enabled !== undefined) next.enabled = !!opts.enabled;
+    if (opts.port !== undefined) next.port = opts.port;
+    if (opts.code !== undefined) {
+      const code = String(opts.code);
+      if (code && !/^.{4,32}$/.test(code)) throw new Error('秘密のコードは4〜32文字にしてください');
+      next.salt = require('crypto').randomBytes(8).toString('hex');
+      next.codeHash = code ? require('crypto').createHash('sha256').update(next.salt + code).digest('hex') : '';
+    }
+    manager.setSettings({ web: next });
+    return web.apply();
+  });
   handle('resetWebToken', async () => { manager.setSettings({ web: { ...(manager.settings().web || {}), token: require('crypto').randomBytes(12).toString('base64url') } }); return web.apply(); });
   // ---- アプリの更新 (resources\\app.asar.new があれば再起動で入れ替える) ----
   handle('appUpdateInfo', () => pendingUpdate());
@@ -639,6 +658,18 @@ app.whenReady().then(() => {
     const { width, height } = img.getSize();
     const side = Math.min(width, height);
     img = img.crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side });
+    const dir = manager.dirOf(id);
+    fs.writeFileSync(path.join(dir, '.mcsm-icon.png'), img.resize({ width: 256, height: 256, quality: 'best' }).toPNG());
+    fs.writeFileSync(path.join(dir, 'server-icon.png'), img.resize({ width: 64, height: 64, quality: 'best' }).toPNG());
+    manager.emit('changed');
+    return true;
+  });
+  // 作ったアイコン(画像のdata URL)をそのまま使う
+  handle('setIconData', (id, dataUrl) => {
+    manager._need(id);
+    if (!/^data:image\/png;base64,/.test(String(dataUrl)) || dataUrl.length > 3 * 1024 * 1024) throw new Error('画像を読み込めませんでした');
+    const img = nativeImage.createFromDataURL(dataUrl);
+    if (img.isEmpty()) throw new Error('画像を読み込めませんでした');
     const dir = manager.dirOf(id);
     fs.writeFileSync(path.join(dir, '.mcsm-icon.png'), img.resize({ width: 256, height: 256, quality: 'best' }).toPNG());
     fs.writeFileSync(path.join(dir, 'server-icon.png'), img.resize({ width: 64, height: 64, quality: 'best' }).toPNG());

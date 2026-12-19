@@ -412,7 +412,7 @@ function hubMenuCard(e) {
 function renderWebCard() {
   const box = h('div', { class: 'card' }, h('h3', {}, ic('phone', 16), 'スマホから操作'));
   const body = h('div', {}, h('div', { class: 'hint' }, '確認中…'));
-  box.append(h('p', { class: 'desc' }, '同じWi-Fiのスマホやタブレットのブラウザから、サーバーの起動・停止・コンソールを操作できます。合言葉つきのURLを知っている人だけが開けます。'), body);
+  box.append(h('p', { class: 'desc' }, '同じWi-Fiのスマホやタブレットのブラウザから、このアプリを操作できます。かんたん版(合言葉つきのURL)と、秘密のコードで全部できるフル機能があります。'), body);
   const draw = (st) => {
     const port = h('input', { type: 'number', min: 1024, max: 65535, value: st.port, style: 'max-width:120px' });
     const urls = (ui.info && ui.info.addresses ? ui.info.addresses : []).map((a) => `http://${a}:${st.port}/?t=${st.token}`);
@@ -424,12 +424,39 @@ function renderWebCard() {
         h('button', { class: 'btn small', onclick: async () => { try { draw(await api.setWeb({ port: Number(port.value) })); toast('保存しました'); } catch (err) { toast(cleanError(err), true); } } }, '保存'),
         h('button', { class: 'btn small ghost', onclick: async () => { draw(await api.resetWebToken()); toast('合言葉を変えました。前のURLは使えなくなります'); } }, ic('refresh', 13), '合言葉を変える')),
       st.enabled && st.token ? h('div', { class: 'web-urls' },
-        h('div', { class: 'hint' }, 'スマホのブラウザでこのURLを開いてください(ホーム画面に追加すると便利です)。'),
+        h('div', { class: 'hint' }, 'かんたん版(起動・停止・コンソールだけ): スマホのブラウザでこのURLを開いてください。'),
         urls.map((u) => h('div', { class: 'row-btns' }, h('code', { class: 'url' }, u),
-          h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー')))) : null);
+          h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー')))) : null,
+      renderFullRemote(st, draw));
   };
   api.webStatus().then(draw).catch((err) => body.replaceChildren(cleanError(err)));
   return box;
+}
+
+/** フル機能: 秘密のコードを入れると、アプリと同じ画面がスマホで使える */
+function renderFullRemote(st, redraw) {
+  const code = h('input', { type: 'password', placeholder: st.hasCode ? '新しいコード(変えるときだけ)' : '4〜32文字', maxlength: 32, autocomplete: 'new-password', style: 'max-width:220px' });
+  const show = h('button', { class: 'btn small ghost icon-only', title: '見せる', onclick: () => { code.type = code.type === 'password' ? 'text' : 'password'; } }, ic('eye', 14));
+  const urls = (ui.info && ui.info.addresses ? ui.info.addresses : []).map((a) => `http://${a}:${st.port}/app/`);
+  return h('div', { class: 'full-remote' },
+    h('div', { class: 'fr-head' }, h('span', { class: 'fr-badge' }, 'フル機能'), h('b', {}, 'スマホで全部操作する'),
+      st.clients ? h('span', { class: 'tag' }, `${st.clients}台がつながっています`) : null),
+    h('p', { class: 'desc' }, '「秘密のコード」を決めると、同じWi-Fiのスマホのブラウザで、このアプリと同じ画面が使えます。サーバーの起動・停止、設定、MOD、プロパティ、コンソールまで全部できます。コードは人に教えないでください。'),
+    h('div', { class: 'row-btns' }, h('span', {}, '秘密のコード'), code, show,
+      h('button', { class: 'btn small primary', onclick: async () => {
+        const v = code.value;
+        if (v.length < 4) { toast('4文字以上にしてください', true); return; }
+        try { redraw(await api.setWeb({ code: v })); toast('秘密のコードを決めました。つないでいたスマホは、もう一度入れ直しになります'); } catch (err) { toast(cleanError(err), true); }
+      } }, ic('check', 13), st.hasCode ? '変える' : '決める'),
+      st.hasCode ? h('button', { class: 'btn small ghost', onclick: async () => {
+        if (!(await confirmBox({ title: '秘密のコードを消しますか？', icon: 'x', danger: true, okLabel: '消す', body: h('p', { class: 'hint' }, 'スマホのフル機能が使えなくなります(かんたん版はそのまま使えます)。') }))) return;
+        redraw(await api.setWeb({ code: '' }));
+      } }, 'コードを消す') : null),
+    st.enabled && st.hasCode ? h('div', { class: 'web-urls' },
+      h('div', { class: 'hint' }, 'スマホのブラウザでこのURLを開いて、秘密のコードを入れてください。ホーム画面に追加すると、アプリのように使えます。'),
+      urls.map((u) => h('div', { class: 'row-btns' }, h('code', { class: 'url' }, u),
+        h('button', { class: 'btn small ghost', onclick: () => { navigator.clipboard.writeText(u); toast('コピーしました'); } }, ic('copy', 13), 'コピー')))) :
+      h('div', { class: 'hint' }, st.enabled ? 'コードを決めると、ここにURLが出ます。' : '上のスイッチをオンにして、コードを決めると使えます。'));
 }
 
 // ===================== アプリの更新 =====================

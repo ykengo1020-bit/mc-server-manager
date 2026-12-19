@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('api', {
   pickModpack: () => invoke('pickModpack'),
   analyzeModpack: (file) => invoke('analyzeModpack', file),
   scanLaunchers: () => invoke('scanLaunchers'),
+  setIconData: (id, d) => invoke('setIconData', id, d),
   shareBuild: (id, opts) => invoke('shareBuild', id, opts),
   shareLink: (id) => invoke('shareLink', id),
   shareLinkInfo: () => invoke('shareLinkInfo'),

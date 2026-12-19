@@ -129,7 +129,13 @@ class Manager extends EventEmitter {
       const w = patch.web || {};
       const port = Math.round(Number(w.port) || 8123);
       if (port < 1024 || port > 65535) throw new Error('ポートは 1024〜65535 にしてください');
-      patch.web = { enabled: !!w.enabled, port, token: String(w.token || (this.cfg.settings && this.cfg.settings.web && this.cfg.settings.web.token) || '').slice(0, 64) };
+      const prev = (this.cfg.settings && this.cfg.settings.web) || {};
+      patch.web = {
+        enabled: !!w.enabled, port,
+        token: String(w.token || prev.token || '').slice(0, 64),
+        codeHash: /^[0-9a-f]{64}$|^$/.test(String(w.codeHash ?? prev.codeHash ?? '')) ? String(w.codeHash ?? prev.codeHash ?? '') : '',
+        salt: String(w.salt ?? prev.salt ?? '').slice(0, 32),
+      };
     }
     if (patch.backupKeep !== undefined) patch.backupKeep = Math.max(1, Math.min(200, Math.round(Number(patch.backupKeep) || 10)));
     if (patch.discord !== undefined) {
@@ -326,7 +332,7 @@ class Manager extends EventEmitter {
           onboarded: !!st.onboarded,
           welcomeSeen: st.welcomeSeen || '',
           backupKeep: st.backupKeep || 10,
-          web: { enabled: !!(st.web && st.web.enabled), port: (st.web && st.web.port) || 8123, token: (st.web && st.web.token) || '' },
+          web: { enabled: !!(st.web && st.web.enabled), port: (st.web && st.web.port) || 8123, token: (st.web && st.web.token) || '', hasCode: !!(st.web && st.web.codeHash) },
           discord: st.discord || { url: '', events: { start: true, stop: true, crash: true, join: true, leave: true, backup: false } },
         };
       })(),

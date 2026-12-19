@@ -1,4 +1,4 @@
-/* global $, h, ic, api, ui, toast, openLauncherImport, openWorldImport, openExportPack, findEntry, nameOf, MOD_TYPES, renderSidebar, renderMain */
+/* global $, h, ic, api, ui, toast, openLauncherImport, openWorldImport, openExportPack, openIconMaker, openFeatures, findEntry, nameOf, MOD_TYPES, renderSidebar, renderMain */
 // v1.0.0 へようこそ: 今まで使っていた人に一度だけ、新しくなったところを紹介する
 const WELCOME_VERSION = '1.0.0';
 
@@ -11,9 +11,9 @@ function welcomeFeatures() {
     { icon: 'copy', c: '#1bd96a', title: 'ランチャーからコピー', text: 'Modrinth App・CurseForge・GDLauncher などで遊んでいるMODの組み合わせを、そのままサーバーにできます。', btn: '試してみる', on: go(() => openLauncherImport()) },
     { icon: 'share', c: '#f5a524', title: '友達にMODを渡す', text: 'サーバーと同じMODを、友達がワンクリックで入れられるファイルを作ります。同じWi-Fiならリンクを送るだけ。', btn: modServer ? '試してみる' : null, on: modServer ? go(() => openExportPack(modServer)) : null },
     { icon: 'globe', c: '#4c9dff', title: 'シングルのワールドを持ってくる', text: 'ひとりで遊んでいたワールドを、サーバーのワールドと入れ替えられます。今のワールドは自動でバックアップ。', btn: anyServer ? '試してみる' : null, on: anyServer ? go(() => openWorldImport(anyServer)) : null },
-    { icon: 'zap', c: '#a78bfa', title: '作業はバックグラウンドで', text: 'サーバー作成やMODの導入は裏で進みます。左下で進み具合を見ながら、ほかの操作を続けられます。' },
-    { icon: 'sparkles', c: '#34d399', title: '起動画面つきのアップデート', text: '新しいバージョンは起動するときに、進み具合のバーつきで入ります。もう黒い窓は出ません。' },
-    { icon: 'check', c: '#ffc400', title: '保存し忘れを防ぐ', text: '設定を変えて保存していないと、上にお知らせが出ます。Ctrl+S でも保存できます。' },
+    { icon: 'phone', c: '#a78bfa', title: 'スマホから全部操作', text: '秘密のコードを決めると、同じWi-Fiのスマホのブラウザで、このアプリと同じ画面が使えます。', btn: '設定する', on: go(() => { ui.view = 'settings'; ui.setPage = 'remote'; renderSidebar(); renderMain(); }) },
+    { icon: 'palette', c: '#ec4899', title: 'アイコンを作る', text: '絵柄と背景の色を選ぶだけで、サーバーのアイコンが作れます。Minecraftのサーバー一覧にも出ます。', btn: anyServer ? '作ってみる' : null, on: anyServer ? go(() => openIconMaker(anyServer)) : null },
+    { icon: 'grid', c: '#34d399', title: '機能一覧 (Ctrl+K)', text: 'できることを全部並べて、検索できます。押すとその画面に飛びます。起動画面つきのアップデートや、作業のバックグラウンド化も入りました。', btn: '開く', on: go(() => openFeatures()) },
   ];
 }
 
