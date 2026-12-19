@@ -30,7 +30,7 @@ ipcMain.on('mcsm-lang', (e) => { e.returnValue = currentLang(); });
 /** 見た目: 自動 / ライト / ダーク と アニメーション */
 function currentLook() {
   const st = (manager && manager.settings && manager.settings()) || {};
-  return { theme: ['light', 'dark'].includes(st.theme) ? st.theme : 'auto', animations: st.animations !== false };
+  return { theme: ['light', 'dark'].includes(st.theme) ? st.theme : 'auto', animations: st.animations !== false, appearance: st.appearance || null, lite: !!st.lite };
 }
 function applyNativeTheme() {
   try {
@@ -665,6 +665,20 @@ app.whenReady().then(() => {
     fs.writeFileSync(path.join(dir, 'server-icon.png'), img.resize({ width: 64, height: 64, quality: 'best' }).toPNG());
     manager.emit('changed');
     return true;
+  });
+  // バニラのアイテムの絵 (パソコンの Minecraft から読む)
+  handle('itemTextures', (list) => require('./src/textures').textures(list));
+  // アイコン用の画像を選ぶ (切り取りはアプリの画面で行う)
+  handle('pickImage', async () => {
+    const r = await dialog.showOpenDialog(win, { title: tr('アイコンにする画像を選択'), properties: ['openFile'], filters: [{ name: tr('画像'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    let img = nativeImage.createFromPath(r.filePaths[0]);
+    if (img.isEmpty()) throw new Error('この画像は読み込めませんでした(PNGかJPGを使ってください)');
+    const { width, height } = img.getSize();
+    const max = Math.max(width, height);
+    if (max > 1600) img = img.resize(width >= height ? { width: 1600, quality: 'best' } : { height: 1600, quality: 'best' });
+    const sz = img.getSize();
+    return { dataUrl: img.toDataURL(), width: sz.width, height: sz.height };
   });
   // 作ったアイコン(画像のdata URL)をそのまま使う
   handle('setIconData', (id, dataUrl) => {

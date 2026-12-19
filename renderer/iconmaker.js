@@ -61,7 +61,18 @@ function iconSvg(st, size = 256) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1] || bg[0]}"/></linearGradient>${shadow}</defs><rect width="24" height="24" fill="${fill}"/><rect width="24" height="12" fill="#fff" opacity=".07"/>${mark}</svg>`;
 }
 
+function croppedPng(st, size = 256) {
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  const k = st.crop;
+  g.drawImage(st.imgEl, k.x, k.y, k.s, k.s, 0, 0, size, size);
+  return c.toDataURL('image/png');
+}
+
 function iconPng(st) {
+  if (st.mode === 'image' && st.imgEl) return Promise.resolve(croppedPng(st));
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -83,13 +94,85 @@ function openIconMaker(e) {
   const glyphs = h('div', { class: 'im-glyphs' });
   const bgs = h('div', { class: 'im-bgs' });
   const text = h('input', { type: 'text', value: st.text, maxlength: 3, class: 'im-text', oninput: () => { st.text = text.value; st.mode = 'text'; draw(); } });
-  const tabBtn = (mode, label) => h('button', { class: 'im-tab', 'data-mode': mode, onclick: () => { st.mode = mode; draw(); } }, label);
-  const tabs = h('div', { class: 'im-tabs' }, tabBtn('glyph', '絵柄'), tabBtn('text', '文字'));
+  const tabBtn = (mode, label) => h('button', { class: 'im-tab', 'data-mode': mode, onclick: () => { st.mode = mode; draw(); if (mode === 'image' && !st.imgEl) pickImg(); } }, label);
+  const tabs = h('div', { class: 'im-tabs' }, tabBtn('glyph', '絵柄'), tabBtn('text', '文字'), tabBtn('image', '画像'));
+  // 画像: 正方形の枠を動かして切り取る
+  const cropView = h('div', { class: 'im-crop' });
+  const cropHint = h('div', { class: 'hint' });
+  const zoom = h('input', { type: 'range', min: 10, max: 100, value: 100, class: 'im-zoom', oninput: () => { setCropSize(Number(zoom.value) / 100); } });
+  const imgPane = h('div', { class: 'im-imgpane' }, cropView,
+    h('div', { class: 'im-croptools' }, h('span', { class: 'hint' }, '大きさ'), zoom),
+    cropHint,
+    h('button', { class: 'btn small ghost', onclick: () => pickImg() }, ic('folder', 13), '別の画像を選ぶ'));
+  const VIEW = 300;
+  let scale = 1;
+  const setCropSize = (f) => {
+    const k = st.crop; const m = Math.min(st.imgW, st.imgH);
+    const cx = k.x + k.s / 2; const cy = k.y + k.s / 2;
+    k.s = Math.max(16, Math.round(m * f));
+    k.x = Math.round(Math.min(Math.max(cx - k.s / 2, 0), st.imgW - k.s));
+    k.y = Math.round(Math.min(Math.max(cy - k.s / 2, 0), st.imgH - k.s));
+    draw();
+  };
+  const drawCrop = () => {
+    if (!st.imgEl) { cropView.replaceChildren(h('div', { class: 'im-crop-empty' }, ic('image', 26), h('div', {}, '画像を選んでください'))); return; }
+    scale = Math.min(VIEW / st.imgW, VIEW / st.imgH);
+    const w = st.imgW * scale; const hh = st.imgH * scale;
+    cropView.style.width = w + 'px'; cropView.style.height = hh + 'px';
+    let img = cropView.querySelector('img');
+    let box = cropView.querySelector('.im-cropbox');
+    if (!img) {
+      img = h('img', { src: st.imgEl.src, alt: '', draggable: 'false' });
+      box = h('div', { class: 'im-cropbox' });
+      cropView.replaceChildren(img, box);
+      box.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault(); box.setPointerCapture(ev.pointerId);
+        const sx = ev.clientX; const sy = ev.clientY; const ox = st.crop.x; const oy = st.crop.y;
+        const move = (mv) => {
+          st.crop.x = Math.round(Math.min(Math.max(ox + (mv.clientX - sx) / scale, 0), st.imgW - st.crop.s));
+          st.crop.y = Math.round(Math.min(Math.max(oy + (mv.clientY - sy) / scale, 0), st.imgH - st.crop.s));
+          draw();
+        };
+        const up = () => { box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', up); };
+        box.addEventListener('pointermove', move); box.addEventListener('pointerup', up);
+      });
+      cropView.addEventListener('wheel', (ev) => { ev.preventDefault(); zoom.value = String(Math.min(100, Math.max(10, Number(zoom.value) - Math.sign(ev.deltaY) * 5))); setCropSize(Number(zoom.value) / 100); }, { passive: false });
+    }
+    const k = st.crop;
+    box.style.left = k.x * scale + 'px'; box.style.top = k.y * scale + 'px'; box.style.width = box.style.height = k.s * scale + 'px';
+    cropHint.textContent = st.imgW === st.imgH && k.s === st.imgW ? '正方形の画像なので、そのまま使えます' : '枠をドラッグして、使う場所を選んでください';
+  };
+  const pickImg = async () => {
+    let r = null;
+    try { r = await (window.__testPickImage || api.pickImage)(); } catch (err) { toast(cleanError(err), true); return; }
+    if (!r) return;
+    const im = new Image();
+    im.onload = () => {
+      st.imgEl = im; st.imgW = r.width; st.imgH = r.height;
+      const m = Math.min(r.width, r.height);
+      st.crop = { s: m, x: Math.round((r.width - m) / 2), y: Math.round((r.height - m) / 2) };
+      zoom.value = '100';
+      cropView.replaceChildren();
+      st.mode = 'image'; draw();
+    };
+    im.src = r.dataUrl;
+  };
   const opt = (label, key, on) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: on, onchange: (ev) => { st[key] = ev.target.checked; draw(); } }), ' ' + label);
   const fgBtn = h('button', { class: 'btn small ghost', onclick: () => { st.fg = st.fg === 'dark' ? 'light' : 'dark'; draw(); } });
   const draw = () => {
-    preview.innerHTML = iconSvg(st, 160);
-    mini.innerHTML = `<div class="im-mc"><span class="im-mc-ic">${iconSvg(st, 40)}</span><span><b>${nameOf(e).replace(/</g, '&lt;')}</b><i>A Minecraft Server</i></span></div>`;
+    const imgMode = st.mode === 'image';
+    if (imgMode && st.imgEl) {
+      const url = croppedPng(st, 160);
+      preview.innerHTML = `<img src="${url}" width="160" height="160" alt="">`;
+      mini.innerHTML = `<div class="im-mc"><span class="im-mc-ic"><img src="${url}" width="40" height="40" alt=""></span><span><b>${nameOf(e).replace(/</g, '&lt;')}</b><i>A Minecraft Server</i></span></div>`;
+    } else if (!imgMode) {
+      preview.innerHTML = iconSvg(st, 160);
+      mini.innerHTML = `<div class="im-mc"><span class="im-mc-ic">${iconSvg(st, 40)}</span><span><b>${nameOf(e).replace(/</g, '&lt;')}</b><i>A Minecraft Server</i></span></div>`;
+    }
+    imgPane.style.display = imgMode ? '' : 'none';
+    if (imgMode) drawCrop();
+    save.disabled = imgMode && !st.imgEl;
+    bgs.style.display = imgMode ? 'none' : ''; bgLabel.style.display = imgMode ? 'none' : ''; optsRow.style.display = imgMode ? 'none' : '';
     tabs.querySelectorAll('.im-tab').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
     glyphs.style.display = st.mode === 'glyph' ? '' : 'none';
     text.parentElement && (text.parentElement.style.display = st.mode === 'text' ? '' : 'none');
@@ -100,6 +183,8 @@ function openIconMaker(e) {
   glyphs.append(...keys.map((k) => h('button', { 'data-k': k, title: k, onclick: () => { st.glyph = k; st.mode = 'glyph'; draw(); } },
     (() => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.innerHTML = ICON_GLYPHS[k]; return s; })())));
   bgs.append(...ICON_BGS.map((b, i) => h('button', { style: `background:${b.length > 1 ? `linear-gradient(135deg, ${b[0]}, ${b[1]})` : b[0]}`, 'aria-label': `色 ${i + 1}`, onclick: () => { st.bg = i; draw(); } })));
+  const bgLabel = h('div', { class: 'im-label' }, '背景の色');
+  const optsRow = h('div', { class: 'im-opts' }, fgBtn, opt('影をつける', 'shadow', st.shadow), opt('太くする', 'bold', st.bold));
   let close;
   const save = h('button', { class: 'btn primary', onclick: async () => {
     save.disabled = true;
@@ -116,11 +201,11 @@ function openIconMaker(e) {
       h('div', { class: 'im-left' }, preview, h('div', { class: 'hint', style: 'text-align:center' }, 'Minecraft のサーバー一覧では'), mini,
         h('button', { class: 'btn small ghost', onclick: () => { st.glyph = keys[Math.floor(Math.random() * keys.length)]; st.bg = Math.floor(Math.random() * ICON_BGS.length); st.mode = 'glyph'; draw(); } }, ic('refresh', 13), 'おまかせ')),
       h('div', { class: 'im-right' },
-        tabs, glyphs, h('div', { class: 'im-textrow' }, h('span', { class: 'hint' }, '1〜3文字'), text),
-        h('div', { class: 'im-label' }, '背景の色'), bgs,
-        h('div', { class: 'im-opts' }, fgBtn, opt('影をつける', 'shadow', st.shadow), opt('太くする', 'bold', st.bold)))),
+        tabs, glyphs, h('div', { class: 'im-textrow' }, h('span', { class: 'hint' }, '1〜3文字'), text), imgPane,
+        bgLabel, bgs,
+        optsRow)),
     h('div', { class: 'footer' },
-      h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); api.setIcon(e.id).then((ok) => ok && refresh(true)).catch((err) => toast(cleanError(err), true)); } }, ic('folder', 14), '画像ファイルを使う'),
+      h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { if (st.imgEl) { st.mode = 'image'; draw(); } else pickImg(); } }, ic('folder', 14), '画像ファイルを使う'),
       h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), save)));
   draw();
 }

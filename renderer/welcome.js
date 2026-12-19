@@ -1,20 +1,45 @@
-/* global $, h, ic, api, ui, toast, openLauncherImport, openWorldImport, openExportPack, openIconMaker, openFeatures, findEntry, nameOf, MOD_TYPES, renderSidebar, renderMain */
+/* global $, h, ic, api, ui, toast, openModal, serverAvatar, typeInfo, openLauncherImport, openWorldImport, openExportPack, openIconMaker, openFeatures, findEntry, nameOf, MOD_TYPES, renderSidebar, renderMain */
 // v1.0.0 へようこそ: 今まで使っていた人に一度だけ、新しくなったところを紹介する
 const WELCOME_VERSION = '1.0.0';
 
+// サーバーを先に選んでもらう小さな画面
+function chooseServerFor(title, list, fn) {
+  if (!list.length) { toast('先にサーバーを作ってください', true); return; }
+  let close;
+  close = openModal(h('div', { class: 'modal wc-pick' },
+    h('h2', {}, ic('server', 18), title),
+    h('p', { class: 'hint' }, 'どのサーバーで試しますか？'),
+    h('div', { class: 'wc-pick-list' }, ...list.map((e) => h('button', { class: 'wc-pick-row', onclick: () => { close(); fn(e); } },
+      serverAvatar(e, 34),
+      h('div', { class: 'ln-main' }, h('div', { class: 'ln-name' }, nameOf(e)), h('div', { class: 'ln-sub' }, `${typeInfo(e.type).label} ${e.mcVersion}`)),
+      h('span', { class: 'ln-go' }, ic('chevron', 16))))),
+    h('div', { class: 'footer' },
+      h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); showWelcome(true); } }, ic('arrowLeft', 14), 'ようこそ画面に戻る'),
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'))));
+}
+
 function welcomeFeatures() {
   const servers = (ui.data && ui.data.servers) || [];
-  const modServer = servers.find((s) => MOD_TYPES.includes(s.type));
-  const anyServer = servers[0];
-  const go = (fn) => () => { closeWelcome(); setTimeout(fn, 380); };
+  const modServers = servers.filter((s) => MOD_TYPES.includes(s.type));
+  // 試したあと、右下の「ようこそ画面に戻る」からまた開ける
+  const go = (fn) => () => { closeWelcome(); showBackChip(); setTimeout(fn, 380); };
   return [
-    { icon: 'copy', c: '#1bd96a', title: 'ランチャーからコピー', text: 'Modrinth App・CurseForge・GDLauncher などで遊んでいるMODの組み合わせを、そのままサーバーにできます。', btn: '試してみる', on: go(() => openLauncherImport()) },
-    { icon: 'share', c: '#f5a524', title: '友達にMODを渡す', text: 'サーバーと同じMODを、友達がワンクリックで入れられるファイルを作ります。同じWi-Fiならリンクを送るだけ。', btn: modServer ? '試してみる' : null, on: modServer ? go(() => openExportPack(modServer)) : null },
-    { icon: 'globe', c: '#4c9dff', title: 'シングルのワールドを持ってくる', text: 'ひとりで遊んでいたワールドを、サーバーのワールドと入れ替えられます。今のワールドは自動でバックアップ。', btn: anyServer ? '試してみる' : null, on: anyServer ? go(() => openWorldImport(anyServer)) : null },
-    { icon: 'phone', c: '#a78bfa', title: 'スマホ・別のPCから操作', text: '秘密のコードを決めると、同じWi-Fiのスマホや別のパソコンのブラウザで、このアプリと同じ画面が使えます。', btn: '設定する', on: go(() => { ui.view = 'settings'; ui.setPage = 'remote'; renderSidebar(); renderMain(); }) },
-    { icon: 'palette', c: '#ec4899', title: 'アイコンを作る', text: '絵柄と背景の色を選ぶだけで、サーバーのアイコンが作れます。Minecraftのサーバー一覧にも出ます。', btn: anyServer ? '作ってみる' : null, on: anyServer ? go(() => openIconMaker(anyServer)) : null },
-    { icon: 'grid', c: '#34d399', title: '機能一覧 (Ctrl+K)', text: 'できることを全部並べて、検索できます。押すとその画面に飛びます。起動画面つきのアップデートや、作業のバックグラウンド化も入りました。', btn: '開く', on: go(() => openFeatures()) },
+    { icon: 'copy', c: '#1bd96a', title: 'ランチャーからコピー', text: 'Modrinth App・CurseForge・GDLauncher などで遊んでいるMODの組み合わせを、そのままサーバーにできます。', on: go(() => openLauncherImport()) },
+    { icon: 'share', c: '#f5a524', title: '友達にMODを渡す', text: 'サーバーと同じMODを、友達がワンクリックで入れられるファイルを作ります。同じWi-Fiならリンクを送るだけ。', on: modServers.length ? go(() => chooseServerFor('友達にMODを渡す', modServers, (e) => openExportPack(e))) : null, off: 'MODサーバーを作ると使えます' },
+    { icon: 'globe', c: '#4c9dff', title: 'シングルのワールドを持ってくる', text: 'ひとりで遊んでいたワールドを、サーバーのワールドと入れ替えられます。今のワールドは自動でバックアップ。', on: servers.length ? go(() => chooseServerFor('シングルのワールドを持ってくる', servers, (e) => openWorldImport(e))) : null, off: 'サーバーを作ると使えます' },
+    { icon: 'phone', c: '#a78bfa', title: 'スマホ・別のPCから操作', text: '秘密のコードを決めると、同じWi-Fiのスマホや別のパソコンのブラウザで、このアプリと同じ画面が使えます。', on: go(() => { ui.view = 'settings'; ui.setPage = 'remote'; renderSidebar(); renderMain(); }) },
+    { icon: 'palette', c: '#ec4899', title: 'アイコンを作る', text: '絵柄と背景の色を選ぶだけで、サーバーのアイコンが作れます。Minecraftのサーバー一覧にも出ます。', on: servers.length ? go(() => chooseServerFor('アイコンを作る', servers, (e) => openIconMaker(e))) : null, off: 'サーバーを作ると使えます' },
+    { icon: 'grid', c: '#34d399', title: '機能一覧', text: 'できることを全部並べて、検索できます。押すとその画面に飛びます。サイドバーの「機能一覧」か Ctrl+K で開けます。', on: go(() => openFeatures()) },
   ];
+}
+
+// 右下に出る「ようこそ画面に戻る」
+function showBackChip() {
+  const old = document.getElementById('wc-back'); if (old) old.remove();
+  const chip = h('div', { id: 'wc-back' },
+    h('button', { class: 'wc-back-main', onclick: () => { chip.remove(); showWelcome(true); } }, ic('arrowLeft', 14), 'ようこそ画面に戻る'),
+    h('button', { class: 'wc-back-x', title: '閉じる', onclick: () => chip.remove() }, ic('x', 13)));
+  document.body.append(chip);
 }
 
 let welcomeEl = null;
@@ -40,13 +65,14 @@ function confetti(layer) {
 
 function showWelcome(force) {
   if (welcomeEl) return;
+  { const c = document.getElementById('wc-back'); if (c) c.remove(); }
   const feats = welcomeFeatures();
   const bits = h('div', { class: 'wc-confetti', 'aria-hidden': 'true' });
-  const cards = feats.map((f, i) => h('div', { class: 'wc-card', style: `--c:${f.c};animation-delay:${0.45 + i * 0.07}s` },
+  const cards = feats.map((f, i) => h('button', { type: 'button', class: `wc-card ${f.on ? '' : 'off'}`, disabled: f.on ? null : true, onclick: f.on || null, style: `--c:${f.c};animation-delay:${0.45 + i * 0.07}s` },
     h('div', { class: 'wc-ic' }, ic(f.icon, 20)),
-    h('div', { class: 'wc-t' }, f.title),
+    h('div', { class: 'wc-t' }, f.title, f.on ? h('span', { class: 'wc-go' }, ic('arrowRight', 15)) : null),
     h('div', { class: 'wc-p' }, f.text),
-    f.btn ? h('button', { class: 'btn small', onclick: f.on }, f.btn, ' →') : null));
+    f.on ? null : h('div', { class: 'wc-off' }, f.off)));
   welcomeEl = h('div', { id: 'welcome', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wc-title' },
     bits,
     h('div', { class: 'wc-box' },
@@ -58,7 +84,6 @@ function showWelcome(force) {
         h('p', {}, 'いつも使ってくれてありがとう。正式版になって、できることが増えました。MC Server Manager は、新しい名前「Shardhub」になりました。')),
       h('div', { class: 'wc-grid' }, ...cards),
       h('div', { class: 'wc-foot' },
-        h('button', { class: 'btn ghost', onclick: () => api.openUrl('https://kengo-studio.pages.dev/changelog/') }, '更新履歴を見る'),
         h('button', { class: 'btn primary', onclick: closeWelcome }, 'はじめる'))));
   document.body.append(welcomeEl);
   requestAnimationFrame(() => { welcomeEl.classList.add('show'); if (!document.documentElement.dataset.motion || document.documentElement.dataset.motion !== 'off') confetti(bits); });

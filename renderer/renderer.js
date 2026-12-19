@@ -422,6 +422,8 @@ function renderMain() {
 function softRender() {
   // 保存していない入力があるときは、画面全体は作り直さない(入力が消えないように)
   const renderMain = () => (unsaved.count() ? null : window.renderMain());
+  // 外観の設定をいじっている最中は作り直さない(スライダーやスクロールが戻らないように)
+  if (ui.view === 'settings' && ui.quietUntil && Date.now() < ui.quietUntil) return;
   if (needsModeChoice() || ui.view === 'settings') return renderMain();
   if (ui.view === 'grid' && curPage() === 'hub' && !hasNetwork()) return renderMain();
   if (ui.view === 'grid' && !$('#grid')) return renderMain();
@@ -545,6 +547,22 @@ window.addEventListener('keydown', (ev) => {
 });
 window.addEventListener('mouseup', (ev) => { if (ev.button === 3 && ui.view === 'server' && !$('.overlay')) { ev.preventDefault(); goHome(); } });
 
+// × で消せるお知らせ。消したものは覚えておく (key が "s:" で始まるものはアプリを開き直すまで)
+const dismissedBanners = (() => { try { return new Set(JSON.parse(localStorage.getItem('mcsm-dismissed') || '[]')); } catch { return new Set(); } })();
+const dismissedSession = new Set();
+function isDismissed(key) { return key && (dismissedBanners.has(key) || dismissedSession.has(key)); }
+function dismissBanner(key) {
+  if (key.startsWith('s:')) dismissedSession.add(key);
+  else { dismissedBanners.add(key); try { localStorage.setItem('mcsm-dismissed', JSON.stringify([...dismissedBanners].slice(-200))); } catch { /* */ } }
+  const e = ui.selected && findEntry(ui.selected);
+  if (e && $('#srv-banners')) $('#srv-banners').replaceChildren(...renderBanners(e));
+}
+function banner(key, cls, ...kids) {
+  if (isDismissed(key)) return null;
+  return h('div', { class: `banner slim ${cls || ''}` }, ...kids,
+    key ? h('button', { class: 'banner-x', title: '閉じる', onclick: () => dismissBanner(key) }, ic('x', 13)) : null);
+}
+
 function renderBanners(e) {
   const out = [];
   const pb = problemsBanner(e);
@@ -552,31 +570,31 @@ function renderBanners(e) {
   const isProxy = e.id === PROXY_ID;
   const fw = ui.firewall;
   if (fw && fw.supported && !fw.open) {
-    out.push(h('div', { class: 'banner' }, ic('shield', 16), `ファイアウォールでポート ${fw.port} が開いていないため、LANの友達が入れません。`,
-      h('button', { class: 'btn small primary', onclick: () => openFirewall() }, ic('shield', 14), 'LAN接続を許可する')));
+    out.push(banner(`fw:${fw.port}`, '', ic('shield', 15), h('span', { class: 'bn-text' }, `ポート ${fw.port} がファイアウォールで閉じているので、LANの友達が入れません`),
+      h('button', { class: 'btn small primary', onclick: () => openFirewall() }, ic('shield', 13), 'LAN接続を許可する')));
   }
   if (ui.data.proxyDirty && proxyStatus() === 'running') {
-    out.push(h('div', { class: 'banner' }, ic('info', 16), 'サーバー一覧が変わりました。プロキシを再起動すると反映されます。',
-      h('button', { class: 'btn small', onclick: () => act(() => api.restart(PROXY_ID)) }, ic('restart', 14), 'プロキシを再起動')));
+    out.push(banner('s:proxyDirty', '', ic('info', 15), h('span', { class: 'bn-text' }, 'サーバー一覧が変わりました。プロキシを再起動すると反映されます'),
+      h('button', { class: 'btn small', onclick: () => act(() => api.restart(PROXY_ID)) }, ic('restart', 13), 'プロキシを再起動')));
   }
   if (!isProxy && !e.standalone && proxyStatus() === 'stopped') {
-    out.push(h('div', { class: 'banner' }, ic('alert', 16), 'プロキシ(入口)が停止中です。Minecraftから入るにはプロキシの起動が必要です。',
-      h('button', { class: 'btn small green', onclick: () => act(() => api.start(PROXY_ID)) }, ic('play', 14), 'プロキシを起動')));
+    out.push(banner('s:proxyStopped', '', ic('alert', 15), h('span', { class: 'bn-text' }, 'プロキシ(入口)が止まっています。Minecraftから入るには起動してください'),
+      h('button', { class: 'btn small green', onclick: () => act(() => api.start(PROXY_ID)) }, ic('play', 13), 'プロキシを起動')));
   }
   if (isProxy) {
-    out.push(h('div', { class: 'banner info' }, ic('globe', 16), '接続アドレス ', addressesFor(e.port).map((a) => [h('code', {}, a), ' ']), '　ゲーム内で ', h('code', {}, '/server 名前'), ' で移動'));
+    out.push(banner('tip:proxyAddr', 'info', ic('globe', 15), '接続アドレス ', addressesFor(e.port).map((a) => [h('code', {}, a), ' ']), '　ゲーム内で ', h('code', {}, '/server 名前'), ' で移動'));
   } else if (e.standalone) {
-    out.push(h('div', { class: 'banner info' }, ic('plug', 16), 'ハブを通さず直接つなぐ単体サーバーです。接続アドレス ', addressesFor(e.port).map((a) => [h('code', {}, a), ' ']),
+    out.push(banner(`tip:direct:${e.id}`, 'info', ic('plug', 15), '直接つなぐ単体サーバー。接続アドレス ', addressesFor(e.port).map((a) => [h('code', {}, a), ' ']),
       e.publicAddress ? [h('span', {}, ' 外から '), h('code', {}, e.publicAddress)] : null));
-    if (e.modpack) out.push(h('div', { class: 'banner info' }, ic('package', 16), `modpack「${e.modpack.name}${e.modpack.version ? ' ' + e.modpack.version : ''}」のサーバーです。入る人も同じmodpackを入れたMinecraftで接続してください。`));
+    if (e.modpack) out.push(banner(`tip:pack:${e.id}`, 'info', ic('package', 15), `modpack「${e.modpack.name}${e.modpack.version ? ' ' + e.modpack.version : ''}」のサーバーです。入る人も同じmodpackを入れたMinecraftで接続してください。`));
   } else {
-    out.push(h('div', { class: 'banner info' }, ic('info', 16), 'ゲーム内で ', h('code', {}, `/server ${e.id}`), ' と打つと、このサーバーに移動できます'));
+    out.push(banner(`tip:server:${e.id}`, 'info', ic('info', 15), 'ゲーム内で ', h('code', {}, `/server ${e.id}`), ' と打つと、このサーバーに移動できます'));
     if (['forge', 'neoforge'].includes(e.type) && ui.data.proxy && ui.data.proxy.entry !== e.id) {
-      out.push(h('div', { class: 'banner' }, ic('info', 16), 'MODを入れたMinecraftは、Paperのハブに入れないことがあります(「does not support vanilla servers」と出る)。このサーバーに直接入るようにできます。',
+      out.push(banner(`modentry:${e.id}`, '', ic('info', 15), h('span', { class: 'bn-text' }, 'MODを入れたMinecraftはPaperのハブに入れないことがあります。このサーバーに直接入るようにできます'),
         h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(PROXY_ID, { entry: e.id }), `最初に入るサーバーを「${nameOf(e)}」にしました。プロキシを再起動すると反映されます`) }, ic('crown', 14), '最初に入るサーバーにする')));
     }
   }
-  return out;
+  return out.filter(Boolean);
 }
 
 // ===================== サーバー一覧 (グリッド) =====================
@@ -652,7 +670,8 @@ async function loadLivePlayers() {
   try { const s = await api.getStats(); ui.livePlayers = s.players || {}; } catch { /* */ }
   tickLive();
 }
-setInterval(tickLive, 30 * 1000);
+let liveTick = 0;
+setInterval(() => { liveTick++; if (ui.data && ui.data.settings && ui.data.settings.lite && liveTick % 2) return; tickLive(); }, 30 * 1000);
 try { api.on('players', () => loadLivePlayers()); } catch { /* */ }
 
 function renderGridCards() {
@@ -1110,7 +1129,7 @@ function renderServerSettings(e) {
  * groups の中のカードを、見出し(h3)の文字で APP_PAGES に振り分ける。
  */
 const APP_PAGES = [
-  { id: 'look', label: '外観', icon: 'sparkles', desc: '画面の色・言語・最初に開くページ', titles: ['外観', '言語 / Language', '最初に開くページ'] },
+  { id: 'look', label: '外観', icon: 'sparkles', desc: '画面の色・プリセット・フォント・軽量化', titles: ['外観', '見た目のプリセット', '見た目を細かく決める', '軽量化モード', '言語 / Language', '最初に開くページ'] },
   { id: 'behavior', label: '動作', icon: 'settings', desc: 'アプリを閉じたとき・起動したときの動き', titles: ['動作'] },
   { id: 'newserver', label: '新しいサーバー', icon: 'memory', desc: 'サーバーを作るときに最初から入れておく値', titles: ['新しいサーバーの初期設定', '新しいサーバーの初期プロパティ'] },
   { id: 'backup', label: 'バックアップ', icon: 'archive', desc: '自動バックアップと保存のしかた', titles: ['バックアップ'] },
@@ -1192,6 +1211,7 @@ async function setTheme(v) {
 function updateThemeButton() {
   const b = $('#btn-theme');
   if (!b) return;
+  b.style.display = window.mcsmLook && mcsmLook.forced ? 'none' : '';
   const dark = window.mcsmLook ? mcsmLook.resolved === 'dark' : true;
   b.replaceChildren(ic(dark ? 'moon' : 'sun', 15));
   b.title = dark ? 'ライトモードにする' : 'ダークモードにする';
@@ -1390,6 +1410,9 @@ function renderAppSettings() {
   return h('div', { class: 'page' },
     settingsLayout([['基本', [
       renderLookCard(),
+      typeof renderPresetCard === 'function' ? renderPresetCard() : null,
+      typeof renderCustomLookCard === 'function' ? renderCustomLookCard() : null,
+      typeof renderLiteCard === 'function' ? renderLiteCard() : null,
       h('div', { class: 'card' },
         h('h3', {}, ic('globe', 16), '言語 / Language'),
         h('p', { class: 'desc' }, '画面の言語を選べます。変えるとすぐに画面を読み込み直します。'),
@@ -1590,7 +1613,9 @@ function confirmMove(e, toStandalone) {
     h('ul', { class: 'move-points' }, points.filter(Boolean).map((t) => h('li', {}, t))),
     e.status !== 'stopped' ? h('p', { class: 'hint' }, ic('info', 13), ' 動いているので、いったん保存して止めます。') : null,
     h('p', { class: 'hint' }, 'ワールドやMOD・プラグイン、設定はそのまま残ります。'),
-    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+    h('div', { class: 'footer' },
+      inst && inst.onBack ? h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); inst.onBack(); } }, ic('arrowLeft', 14), '一覧に戻る') : null,
+      h('button', { class: 'btn ghost', onclick: () => { close(); if (inst && inst.onBack) inst.onBack(); } }, 'キャンセル'), ok)));
 }
 
 // ===================== モーダル =====================
@@ -1830,7 +1855,9 @@ async function openModpackImport(file, inst = null) {
     h('p', { class: 'hint' }, inst
       ? `MODのjar${info.extras && info.extras.length ? `と ${info.extras.join(' / ')} フォルダ` : ''}をコピーします(元のフォルダはそのまま)。サーバーでは動かないクライアント専用MODは自動でよけます。作成の最後に一度起動して、ちゃんと動くか確かめます(数分〜十数分)。`
       : 'MODはModrinth / CurseForgeから自動でダウンロードします。サーバーでは動かないクライアント専用MODは自動でよけます。作成の最後に一度起動して、ちゃんと動くか確かめます(数分〜十数分)。'),
-    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+    h('div', { class: 'footer' },
+      inst && inst.onBack ? h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); inst.onBack(); } }, ic('arrowLeft', 14), '一覧に戻る') : null,
+      h('button', { class: 'btn ghost', onclick: () => { close(); if (inst && inst.onBack) inst.onBack(); } }, 'キャンセル'), ok)));
 }
 
 
@@ -1848,7 +1875,8 @@ function ago(ms) {
   const d = Math.floor((Date.now() - ms) / 86400000);
   return d <= 0 ? '今日' : d === 1 ? '昨日' : d < 30 ? `${d}日前` : d < 365 ? `${Math.floor(d / 30)}か月前` : `${Math.floor(d / 365)}年前`;
 }
-async function openLauncherImport() {
+let launcherCache = null;
+async function openLauncherImport(useCache = false) {
   const list = h('div', { class: 'ln-list' }, h('div', { class: 'ln-loading' }, h('div', { class: 'spinner' }), 'パソコンの中のランチャーを探しています…'));
   const filterBox = h('div', { class: 'ln-filter' });
   let close;
@@ -1856,7 +1884,7 @@ async function openLauncherImport() {
     const dir = await api.pickInstanceFolder();
     if (!dir) return;
     close();
-    openModpackImport(null, { dir, hint: { launcher: 'folder' } });
+    openModpackImport(null, { dir, onBack: () => openLauncherImport(true), hint: { launcher: 'folder' } });
   };
   close = openModal(h('div', { class: 'modal wide scroll ln-modal' },
     h('h2', {}, ic('copy', 18), 'ランチャーからMOD構成をコピー'),
@@ -1866,7 +1894,8 @@ async function openLauncherImport() {
       h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: pickFolder }, ic('folder', 14), 'フォルダを自分で選ぶ'),
       h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'))));
   let items = [];
-  try { items = await api.scanLaunchers(); } catch (e) { toast(cleanError(e), true); }
+  if (useCache && launcherCache) items = launcherCache;
+  else { try { items = await api.scanLaunchers(); launcherCache = items; } catch (e) { toast(cleanError(e), true); } }
   if (!list.isConnected) return;
   if (!items.length) {
     list.replaceChildren(h('div', { class: 'empty' }, ic('search', 28), h('div', {}, 'MODの入ったインスタンスが見つかりませんでした'),
@@ -1882,7 +1911,7 @@ async function openLauncherImport() {
       const ti = it.type ? typeInfo(it.type) : null;
       const bad = it.type === 'quilt';
       return h('button', { class: `ln-row ${bad ? 'bad' : ''}`, style: `animation-delay:${Math.min(i, 12) * 30}ms`, disabled: bad, title: it.gameDir,
-        onclick: () => { close(); openModpackImport(null, { dir: it.gameDir, hint: { name: it.name, launcher: it.launcher, mcVersion: it.mcVersion, type: it.type, loaderVersion: it.loaderVersion } }); } },
+        onclick: () => { close(); openModpackImport(null, { dir: it.gameDir, onBack: () => openLauncherImport(true), hint: { name: it.name, launcher: it.launcher, mcVersion: it.mcVersion, type: it.type, loaderVersion: it.loaderVersion } }); } },
         launcherBadge(it.launcher),
         h('div', { class: 'ln-main' },
           h('div', { class: 'ln-name' }, it.name),
@@ -1927,7 +1956,9 @@ function confirmDelete(e) {
     h('h2', {}, ic('trash', 18), `「${nameOf(e)}」を削除しますか？`),
     h('p', { class: 'hint' }, 'ワールド・プラグイン・MOD・設定がすべて消え、元に戻せません。確認のためフォルダ名を入力してください。'),
     input,
-    h('div', { class: 'footer' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'), ok)));
+    h('div', { class: 'footer' },
+      inst && inst.onBack ? h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); inst.onBack(); } }, ic('arrowLeft', 14), '一覧に戻る') : null,
+      h('button', { class: 'btn ghost', onclick: () => { close(); if (inst && inst.onBack) inst.onBack(); } }, 'キャンセル'), ok)));
   ok.addEventListener('click', async () => {
     close();
     await act(() => api.deleteServer(e.id), '削除しました');
@@ -2153,6 +2184,18 @@ for (const el of document.querySelectorAll('[data-ic]')) el.prepend(ic(el.datase
 (async () => {
   ui.info = await api.info();
   $('#app-ver').textContent = 'v' + ui.info.version;
+  $('#app-ver').title = '更新履歴など';
+  $('#app-ver').onclick = (ev) => {
+    ev.stopPropagation(); closeContextMenu();
+    const item = (icon, label, fn) => h('div', { class: 'ctx-item', onclick: (x) => { x.stopPropagation(); closeContextMenu(); fn(); } }, ic(icon, 15), h('span', {}, label));
+    const menu = h('div', { id: 'ctx-menu' }, h('div', { class: 'ctx-title' }, 'Shardhub v' + ui.info.version),
+      item('history', '更新履歴', () => api.openUrl('https://kengo-studio.pages.dev/changelog/')),
+      item('sparkles', 'ようこそ画面をもう一度見る', () => { if (typeof showWelcome === 'function') showWelcome(true); }),
+      item('grid', '機能一覧', () => { if (typeof openFeatures === 'function') openFeatures(); }));
+    document.body.append(menu);
+    const r = ev.currentTarget.getBoundingClientRect();
+    menu.style.left = r.left + 'px'; menu.style.top = (r.bottom + 6) + 'px';
+  };
   await refresh(true);
   loadLivePlayers();
   maybeStartTour();

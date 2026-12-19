@@ -83,11 +83,33 @@ function ensureDatalists() {
   document.body.append(h('datalist', { id: 'mc-materials' }, MATERIALS.map(([k, v]) => h('option', { value: k }, v))));
 }
 
+// バニラのアイテムの絵 (読めたものだけ。読めなければ今までどおり色と名前)
+const itemTexCache = new Map();
+const itemTexture = (m) => itemTexCache.get(String(m || '').toUpperCase()) || null;
+const itemTexPending = new Map();
+function loadItemTextures(list, after) {
+  const keys = [...new Set(list.map((m) => String(m || '').toUpperCase()).filter(Boolean))];
+  const need = keys.filter((m) => !itemTexCache.has(m));
+  const waits = keys.map((m) => itemTexPending.get(m)).filter(Boolean);
+  if (need.length && api.itemTextures) {
+    need.forEach((m) => itemTexCache.set(m, null));
+    const p = api.itemTextures(need).then((r) => { if (r && r.items) for (const [k, v] of Object.entries(r.items)) itemTexCache.set(k, v); }).catch(() => {}).finally(() => need.forEach((m) => itemTexPending.delete(m)));
+    need.forEach((m) => itemTexPending.set(m, p));
+    waits.push(p);
+  }
+  if (waits.length && after) Promise.all(waits).then(after);
+}
+
 function materialInput(value) {
   ensureDatalists();
   const input = h('input', { type: 'text', value: value || 'DIAMOND', list: 'mc-materials', placeholder: '例: DIAMOND' });
-  const label = h('div', { class: 'hint' });
-  const paint = () => { const v = input.value.trim().toUpperCase(); label.textContent = MAT_LABEL[v] ? `→ ${MAT_LABEL[v]}` : v ? 'Minecraftのアイテム名(英語)をそのまま使います' : ''; };
+  const label = h('div', { class: 'hint mat-label' });
+  const paint = () => {
+    const v = input.value.trim().toUpperCase();
+    const tex = itemTexture(v);
+    label.replaceChildren(...(tex ? [h('img', { class: 'mat-tex', src: tex, alt: '' })] : []), MAT_LABEL[v] ? `→ ${MAT_LABEL[v]}` : v ? 'Minecraftのアイテム名(英語)をそのまま使います' : '');
+    if (v && (!itemTexCache.has(v) || itemTexPending.has(v))) loadItemTextures([v], paint);
+  };
   input.addEventListener('input', paint);
   paint();
   return { el: h('div', {}, input, label), get value() { return input.value.trim().toUpperCase().replace(/^MINECRAFT:/, '') || 'STONE'; } };
@@ -413,6 +435,7 @@ function editMenu(e, data, def, save) {
 
   const renderGrid = () => {
     const n = Number(rows.value) * 9;
+    if (draft.items.some((it) => !itemTexCache.has(String(it.material || '').toUpperCase()))) loadItemTextures(draft.items.map((it) => it.material), renderGrid);
     const cells = [];
     for (let i = 0; i < n; i++) {
       const it = itemAt(i);
@@ -421,7 +444,7 @@ function editMenu(e, data, def, save) {
         style: it ? `--m:${matColor(it.material)}` : '',
         title: it ? `${MAT_LABEL[it.material] || it.material}` : `スロット ${i}`,
         onclick: () => { commitSlot(); selected = i; renderGrid(); renderSlot(); },
-      }, it ? h('span', { class: 'mname' }, (MAT_LABEL[it.material] || it.material).slice(0, 6)) : null, it && it.glow ? h('span', { class: 'mglow' }) : null));
+      }, it ? (itemTexture(it.material) ? h('img', { class: 'mtex', src: itemTexture(it.material), alt: '', draggable: 'false' }) : h('span', { class: 'mname' }, (MAT_LABEL[it.material] || it.material).slice(0, 6))) : null, it && it.glow ? h('span', { class: 'mglow' }) : null));
     }
     gridBox.replaceChildren(
       h('div', { class: 'menu-title' }, mcText(title.value, 'メニュー')),

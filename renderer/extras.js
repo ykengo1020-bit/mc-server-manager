@@ -10,12 +10,12 @@ function fmtUptime(ms) {
 }
 
 /** はい/いいえの確認 */
-function confirmBox({ title, body, okLabel = 'OK', danger = false, icon = 'alert', item = null }) {
+function confirmBox({ title, body, okLabel = 'OK', danger = false, icon = 'alert', item = null, cancelLabel = 'キャンセル' }) {
   return new Promise((resolve) => {
     let close;
     const done = (v) => { modal.classList.add('closing'); setTimeout(() => { close(); resolve(v); }, 140); };
     const ok = h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => done(true) }, danger ? ic(icon === 'alert' ? 'trash' : icon, 14) : null, okLabel);
-    const cancel = h('button', { class: 'btn ghost', onclick: () => done(false) }, 'キャンセル');
+    const cancel = h('button', { class: 'btn ghost', onclick: () => done(false) }, cancelLabel);
     const modal = h('div', { class: `modal confirm ${danger ? 'danger' : ''}` },
       h('div', { class: 'cf-icon' }, ic(icon, 24)),
       h('h2', {}, title),
@@ -85,7 +85,7 @@ function renderStats(e) {
   };
   (async () => {
     while (await draw()) {
-      await new Promise((r) => setTimeout(r, 4000));
+      await new Promise((r) => setTimeout(r, ui.data && ui.data.settings && ui.data.settings.lite ? 10000 : 4000));
       if (!box.isConnected || ui.view !== 'server' || ui.tab !== 'stats' || ui.selected !== e.id) break;
     }
   })();
@@ -324,16 +324,27 @@ function openClone(e) {
 
 function renderPublicCard(e) {
   const addr = h('input', { type: 'text', value: e.publicAddress || '', placeholder: '例: example-name.gl.joinmc.link' });
+  // ハブのサーバーは、友達はプロキシ(入口)から入るので、プロキシのポートをトンネルにする
+  const viaProxy = e.id !== PROXY_ID && !e.standalone && ui.data.proxy;
+  const port = viaProxy ? ui.data.proxy.port : e.port;
+  const openIt = () => runTask('playit.gg を準備中', async () => {
+    const r = await api.openPlayit();
+    if (r && r.kind === 'installer') toast('playit のインストーラーを開きました。インストールが終わると、ブラウザで playit.gg が開くので、ログインしてこのPCを登録してください');
+    else toast('playit を開きました。出てきたリンクから playit.gg にログインして、このPCを登録してください');
+  });
   return h('div', { class: 'card' },
     h('h3', {}, ic('globe', 16), '外から参加 (playit.gg)'),
     h('p', { class: 'desc' }, 'ポート開放なしで、家の外の友達も入れるようにします。playit.gg(無料)の公式プログラムを使います。'),
     h('ol', { class: 'steps' },
-      h('li', {}, '下の「playitを開く」を押す(初回は自動でダウンロード)'),
-      h('li', {}, '出てきたリンクから playit.gg にログインして、このPCを登録'),
-      h('li', {}, `playit.gg のサイトで「Add Tunnel」→「Minecraft Java」、Local Port を ${e.port} にする`),
+      h('li', {}, '下の「playitを開く」を押す(初回は自動でダウンロード。新しい版はインストーラーが開くので、そのまま「次へ」で入れる)'),
+      h('li', {}, 'ブラウザで playit.gg が開くので、ログイン(無料登録)して「このPCを登録 (Claim)」を押す'),
+      h('li', {}, ['playit.gg の「Tunnels」→「Add Tunnel」で「Minecraft Java」を選び、Local Port を ', h('b', {}, String(port)), ' にする']),
       h('li', {}, '表示された住所(○○.joinmc.link など)を下に貼って保存 → 友達に教える')),
+    viaProxy ? h('p', { class: 'hint' }, ic('info', 13), ` ハブのサーバーなので、友達はプロキシ(入口)から入ります。トンネルはプロキシのポート ${port} にして、プロキシも起動しておいてください。`) : null,
+    h('p', { class: 'hint' }, ic('info', 13), ' うまくいかないとき: playit のウィンドウ(またはタスクトレイのアイコン)が動いたままか、トンネルの Local Port が合っているか、サーバーが起動しているかを確かめてください。'),
     h('div', { class: 'row-btns' },
-      h('button', { class: 'btn', onclick: () => runTask('playit.gg を準備中', () => api.openPlayit()) }, ic('external', 14), 'playitを開く'),
+      h('button', { class: 'btn', onclick: openIt }, ic('external', 14), 'playitを開く'),
+      h('button', { class: 'btn ghost', onclick: () => api.openUrl('https://playit.gg/download') }, ic('download', 14), '手動でダウンロード'),
       h('button', { class: 'btn ghost', onclick: () => api.openUrl('https://playit.gg/account/tunnels') }, ic('globe', 14), 'playit.ggのサイト')),
     h('div', { class: 'field', style: 'margin-top:12px' }, h('label', {}, '外から入るときのアドレス', h('small', {}, 'メモ用。サーバーの画面に表示されます')),
       h('div', { class: 'row-btns' }, addr, h('button', { class: 'btn primary', onclick: () => act(() => api.setPublicAddress(e.id, addr.value), '保存しました') }, ic('check', 14), '保存'))));

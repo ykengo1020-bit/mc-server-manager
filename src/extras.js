@@ -616,26 +616,47 @@ class Extras {
 
   // ======================= playit.gg =======================
 
-  /** playitの公式プログラムをダウンロードして、そのウィンドウを開く */
+  /**
+   * playitの公式プログラムを開く。
+   * 1) もうパソコンに入っている playit (インストール版) があれば、それを開く
+   * 2) なければ GitHub の最新版から Windows 用を選んでダウンロードする
+   *    - 新しい版(v1以降)は .msi のインストーラーだけのことが多いので、そのときはインストーラーを開く
+   */
   async openPlayit(openPath) {
+    if (process.platform !== 'win32') throw new Error('playitの自動ダウンロードはWindowsのみ対応です。https://playit.gg/download から入れてください');
+    const pf = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')].filter(Boolean);
+    const installed = [];
+    for (const base of pf) for (const sub of ['playit_gg\\bin\\playit.exe', 'playit_gg\\playit.exe', 'playit\\playit.exe', 'playit\\bin\\playit.exe']) installed.push(path.join(base, sub));
+    for (const f of installed) { try { await fsp.access(f); await openPath(f); return { exe: f, kind: 'installed' }; } catch { /* 次 */ } }
+
     const dir = path.join(path.dirname(this.m.runtimesDir), 'playit');
-    let exe = null;
+    let file = null;
     try {
-      exe = (await fsp.readdir(dir)).filter((f) => /\.exe$/i.test(f)).map((f) => path.join(dir, f))[0] || null;
+      const files = (await fsp.readdir(dir)).filter((f) => /\.(exe|msi)$/i.test(f) && !/\.part$/i.test(f));
+      file = files.find((f) => /\.exe$/i.test(f)) || files[0];
+      if (file) file = path.join(dir, file);
     } catch { /* まだない */ }
-    if (!exe) {
-      if (process.platform !== 'win32') throw new Error('playitの自動ダウンロードはWindowsのみ対応です。https://playit.gg/download から入れてください');
+    if (!file) {
       this.m._task('playit.gg の公式プログラムを探しています...');
-      const rel = await fetchJson('https://api.github.com/repos/playit-cloud/playit-agent/releases/latest');
-      const asset = (rel.assets || []).find((a) => /^playit-windows-x86_64(-signed)?\.exe$/i.test(a.name))
-        || (rel.assets || []).find((a) => /windows.*x86_64.*\.exe$/i.test(a.name) && !/\.msi$/i.test(a.name));
+      let rel;
+      try { rel = await fetchJson('https://api.github.com/repos/playit-cloud/playit-agent/releases/latest'); } catch (err) {
+        throw new Error(`playit の最新版を調べられませんでした (${err.message})。https://playit.gg/download から入れてください`);
+      }
+      const assets = rel.assets || [];
+      const pick = (re) => assets.find((x) => re.test(x.name));
+      const asset = pick(/^playit-windows-x86_64(-signed)?\.exe$/i)
+        || pick(/windows.*(x86_64|x64|amd64).*\.exe$/i)
+        || pick(/^playit-windows-x86_64(-signed)?\.msi$/i)
+        || pick(/windows.*(x86_64|x64|amd64).*\.msi$/i)
+        || pick(/^playit-windows-x86(-signed)?\.exe$/i)
+        || pick(/windows.*\.msi$/i);
       if (!asset) throw new Error('playitのWindows版が見つかりませんでした。https://playit.gg/download から入れてください');
-      exe = path.join(dir, asset.name);
+      file = path.join(dir, asset.name);
       this.m._task(`playit ${rel.tag_name || ''} をダウンロード中...`);
-      await download(asset.browser_download_url, exe, this.m._progress('playit'));
+      await download(asset.browser_download_url, file, this.m._progress('playit'));
     }
-    await openPath(exe);
-    return exe;
+    await openPath(file);
+    return { exe: file, kind: /\.msi$/i.test(file) ? 'installer' : 'exe' };
   }
 
   setPublicAddress(id, address) {

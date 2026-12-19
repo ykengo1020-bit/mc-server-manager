@@ -274,7 +274,8 @@ function openShareResult(e, info) {
 
 // ===================== シングルのワールドを持ってくる =====================
 
-async function openWorldImport(e) {
+let worldCache = null;
+async function openWorldImport(e, useCache = false) {
   const list = h('div', { class: 'wd-list' }, h('div', { class: 'ln-loading' }, h('div', { class: 'spinner' }), 'パソコンの中のワールドを探しています…'));
   let close;
   const choose = (w) => { close(); confirmWorld(e, w); };
@@ -286,7 +287,8 @@ async function openWorldImport(e) {
       h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: async () => { const w = await api.pickWorldFolder().catch((err) => { toast(cleanError(err), true); return null; }); if (w) choose(w); } }, ic('folder', 14), 'フォルダを自分で選ぶ'),
       h('button', { class: 'btn ghost', onclick: () => close() }, 'キャンセル'))));
   let items = [];
-  try { items = await api.scanWorlds(); } catch (err) { toast(cleanError(err), true); }
+  if (useCache && worldCache) items = worldCache;
+  else { try { items = await api.scanWorlds(); worldCache = items; } catch (err) { toast(cleanError(err), true); } }
   if (!list.isConnected) return;
   if (!items.length) {
     list.replaceChildren(h('div', { class: 'empty' }, ic('globe', 28), h('div', {}, 'ワールドが見つかりませんでした'), h('div', { class: 'hint' }, '「フォルダを自分で選ぶ」から、level.dat が入っているフォルダを選んでください。')));
@@ -315,12 +317,12 @@ async function confirmWorld(e, w) {
   if (running) body.push(h('div', { class: 'banner warn' }, ic('alert', 15), 'サーバーが動いています。入れ替える前に自動で止めます。'));
   body.push(h('p', { class: 'hint' }, '今のワールドはバックアップしてから消します(「バックアップ」タブから戻せます)。選んだワールドはコピーするので、シングルの方はそのまま残ります。'));
   const ok = await confirmBox({
-    title: 'このワールドに入れ替えますか？', icon: 'globe', okLabel: '入れ替える', danger: !!newer,
+    title: 'このワールドに入れ替えますか？', icon: 'globe', okLabel: '入れ替える', danger: !!newer, cancelLabel: '一覧に戻る',
     item: [w.icon ? h('img', { class: 'wd-icon', src: w.icon, alt: '' }) : h('div', { class: 'wd-icon none' }, ic('globe', 20)),
       h('div', { class: 'cf-item-text' }, h('div', { class: 'cf-item-title' }, w.name), h('div', { class: 'hint' }, `${w.version || 'バージョン不明'} → ${nameOf(e)} (${e.mcVersion})`))],
     body,
   });
-  if (!ok) return;
+  if (!ok) { openWorldImport(e, true); return; }
   runTask(`ワールド「${w.name}」に入れ替え中`, async () => {
     if (statusOf(e.id) !== 'stopped') {
       await api.stop(e.id);
