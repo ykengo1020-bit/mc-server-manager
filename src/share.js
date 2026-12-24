@@ -6,6 +6,7 @@ const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
 const { writeZip } = require('./zipwriter');
+const i18n = require('../renderer/i18n.js');
 
 const UA = 'MCServerManager (desktop app)';
 const CURSEFORGE = 'https://api.curseforge.com/v1';
@@ -125,30 +126,31 @@ function lanAddresses() {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function sharePage(s) {
-  const fileLinks = s.files.map((f) => `<a class="dl" href="files/${encodeURIComponent(f.name)}" download><b>${esc(f.label)}</b><span>${esc(f.name)} ・ ${(f.size / 1048576).toFixed(1)} MB</span></a>`).join('');
-  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(s.title)} – MODを入れる</title><style>
+  const t = (x) => (s.lang === 'en' ? i18n.tr(x) : x);
+  const fileLinks = s.files.map((f) => `<a class="dl" href="files/${encodeURIComponent(f.name)}" download><b>${esc(t(f.label))}</b><span>${esc(f.name)} ・ ${(f.size / 1048576).toFixed(1)} MB</span></a>`).join('');
+  return `<!DOCTYPE html><html lang="${s.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(s.title)} – ${t('MODを入れる')}</title><style>
 body{margin:0;font-family:"Segoe UI","Yu Gothic UI",system-ui,sans-serif;background:#0f1218;color:#eef1f5;line-height:1.7}
 main{max-width:640px;margin:0 auto;padding:40px 20px}h1{font-size:26px;margin:0 0 4px}p{color:#a9b1bd}
 .dl{display:block;margin:12px 0;padding:16px 18px;border-radius:14px;background:#1a1f28;border:1px solid #2d3542;color:#eef1f5;text-decoration:none}
 .dl:hover{border-color:#34d399}.dl b{display:block;font-size:17px}.dl span{font-size:13px;color:#8b93a1}
 h2{font-size:17px;margin:28px 0 8px}ol{padding-left:1.3em;color:#cdd3dc}li{margin:4px 0}.tag{display:inline-block;padding:1px 8px;border-radius:6px;background:#26303d;font-size:12px;margin-right:6px}
 </style></head><body><main>
-<h1>${esc(s.title)}</h1><p>Minecraft ${esc(s.mc)} ・ ${esc(s.loader)} ・ MOD ${s.mods}個。サーバーに入るには、同じMODを入れたMinecraftが必要です。</p>
+<h1>${esc(s.title)}</h1><p>Minecraft ${esc(s.mc)} ・ ${esc(s.loader)} ・ ${t(`MOD ${s.mods}個。サーバーに入るには、同じMODを入れたMinecraftが必要です。`)}</p>
 ${fileLinks}
-<h2>入れ方</h2>
-<p><span class="tag">Modrinth App</span>左の「＋」→「Import from file」で .mrpack を選ぶ</p>
-<p><span class="tag">Prism Launcher</span>「インスタンスを追加」→「インポート」で .mrpack を選ぶ</p>
-<p><span class="tag">CurseForge</span>「作成」→「インポート」で CurseForge 用の .zip を選ぶ</p>
-<p><span class="tag">GDLauncher</span>「インスタンスを追加」→「インポート」で .mrpack を選ぶ</p>
-<h2>サーバーに入る</h2><ol><li>作ったインスタンスでMinecraftを起動</li><li>マルチプレイ →「サーバーを追加」で、教えてもらったアドレスを入れる</li></ol>
+<h2>${t('入れ方')}</h2>
+<p><span class="tag">Modrinth App</span>${t('左の「＋」→「Import from file」で .mrpack を選ぶ')}</p>
+<p><span class="tag">Prism Launcher</span>${t('「インスタンスを追加」→「インポート」で .mrpack を選ぶ')}</p>
+<p><span class="tag">CurseForge</span>${t('「作成」→「インポート」で CurseForge 用の .zip を選ぶ')}</p>
+<p><span class="tag">GDLauncher</span>${t('「インスタンスを追加」→「インポート」で .mrpack を選ぶ')}</p>
+<h2>${t('サーバーに入る')}</h2><ol><li>${t('作ったインスタンスでMinecraftを起動')}</li><li>${t('マルチプレイ →「サーバーを追加」で、教えてもらったアドレスを入れる')}</li></ol>
 </main></body></html>`;
 }
 
-async function startShare({ title, mc, loader, mods, files, port = 0 }) {
+async function startShare({ title, mc, loader, mods, files, port = 0, lang = 'ja' }) {
   stopShare();
   const token = crypto.randomBytes(6).toString('base64url');
-  const s = { token, title, mc, loader, mods, files, started: Date.now() };
+  const s = { token, title, mc, loader, mods, files, lang: lang === 'en' ? 'en' : 'ja', started: Date.now() };
   const server = http.createServer(async (req, res) => {
     try {
       const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -165,7 +167,8 @@ async function startShare({ title, mc, loader, mods, files, port = 0 }) {
         return fs.createReadStream(f.path).pipe(res);
       }
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('このリンクは終わりました。もう一度リンクを作ってもらってください。');
+      const gone = 'このリンクは終わりました。もう一度リンクを作ってもらってください。';
+      res.end(s.lang === 'en' ? i18n.tr(gone) : gone);
     } catch {
       res.writeHead(500); res.end();
     }

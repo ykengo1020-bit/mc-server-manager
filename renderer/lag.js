@@ -60,7 +60,7 @@ function renderLagCard(e) {
       return;
     }
     if (live.status !== 'running') { body.replaceChildren(h('p', { class: 'hint' }, ic('info', 13), ' サーバーを起動して、ラグが出ているときに調べると原因が見つかりやすいです。')); return; }
-    body.replaceChildren(h('button', { class: 'btn primary', onclick: run }, ic('search', 14), '調べる (約30秒)'), st.builtin ? h('span', { class: 'hint', style: 'margin-left:10px' }, 'Paper に入っている spark を使います') : null);
+    body.replaceChildren(h('button', { class: 'btn primary', onclick: run }, ic('search', 14), '調べる (約30秒)'), st.builtin ? h('span', { class: 'hint', style: 'margin-left:10px' }, 'Paper に入っている spark を使います') : '');
   };
   const run = async () => {
     const bar = h('div', { class: 'lag-progress' }, h('i'));

@@ -5,7 +5,7 @@ Minecraft のサーバーを、ボタンだけで作って・動かして・管�
 
 ## ダウンロード
 
-[Releases](https://github.com/ykengo1020-bit/mc-server-manager/releases/latest) から `MC-Server-Manager-vX.X.X-win-x64.zip` をダウンロードして、好きな場所に展開し、`Shardhub.exe` をダブルクリックします。
+[Releases](https://github.com/ykengo1020-bit/mc-server-manager/releases/latest) から `Shardhub-vX.X.X-win-x64.zip` をダウンロードして、好きな場所に展開し、`Shardhub.exe` をダブルクリックします。
 インストールは不要です。Java はサーバーに合わせて自動でダウンロードされます。
 
 一度入れたあとは、アプリが新しい版を自動で見つけてダウンロードします(左下の「新しいバージョン」を押すと更新)。

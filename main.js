@@ -498,7 +498,7 @@ app.whenReady().then(() => {
   handle('shareLink', async (id) => {
     const info = shareBuilt.get(id);
     if (!info) throw new Error('先にファイルを作ってください');
-    return share.startShare({ title: info.title, mc: info.mc, loader: info.loader, mods: info.mods, files: info.files });
+    return share.startShare({ title: info.title, mc: info.mc, loader: info.loader, mods: info.mods, files: info.files, lang: currentLang() });
   });
   handle('shareLinkInfo', () => share.shareInfo());
   handle('shareLinkStop', () => { share.stopShare(); return true; });

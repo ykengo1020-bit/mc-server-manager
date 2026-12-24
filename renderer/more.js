@@ -238,7 +238,7 @@ function openShareResult(e, info) {
     linkBox.replaceChildren(
       h('div', { class: 'sh-url' }, h('code', {}, li.urls[0]),
         h('button', { class: 'btn small primary', onclick: () => { navigator.clipboard.writeText(li.urls[0]); toast('リンクをコピーしました。Discord などで友達に送ってください'); } }, ic('copy', 13), 'コピー')),
-      li.urls.length > 1 ? h('div', { class: 'hint' }, 'つながらないときはこちら: ', ...li.urls.slice(1).map((u) => h('code', {}, u, ' '))) : null,
+      li.urls.length > 1 ? h('div', { class: 'hint' }, 'つながらないときはこちら: ', ...li.urls.slice(1).map((u) => h('code', {}, u, ' '))) : '',
       h('div', { class: 'hint' }, `${String(until.getHours()).padStart(2, '0')}:${String(until.getMinutes()).padStart(2, '0')} まで使えます。同じWi-Fi(家のネットワーク)の友達だけが開けます。`,
         h('button', { class: 'btn small ghost', onclick: async () => { await api.shareLinkStop(); showLink(null); } }, 'リンクを止める')));
   };
@@ -299,7 +299,7 @@ async function openWorldImport(e, useCache = false, onCancel = null) {
     w.icon ? h('img', { class: 'wd-icon', src: w.icon, alt: '' }) : h('div', { class: 'wd-icon none' }, ic('globe', 20)),
     h('div', { class: 'ln-main' },
       h('div', { class: 'ln-name' }, w.name, w.hardcore ? h('span', { class: 'tag hc' }, 'ハードコア') : null),
-      h('div', { class: 'ln-sub' }, `${w.launcherName}${w.instance && w.instance !== 'Minecraft' ? ' / ' + w.instance : ''} ・ ${ago(w.lastPlayed)}に遊んだ`)),
+      h('div', { class: 'ln-sub' }, `${w.launcherName}${w.instance && w.instance !== 'Minecraft' ? ' / ' + w.instance : ''}`, w.lastPlayed ? ` ・ ${ago(w.lastPlayed)}に遊んだ` : '')),
     h('div', { class: 'ln-tags' }, h('span', { class: 'tag' }, w.version || 'バージョン不明')),
     h('span', { class: 'ln-go' }, ic('chevron', 16)))));
 }
@@ -428,7 +428,7 @@ function renderWebCard() {
         h('button', { class: 'btn small ghost', onclick: async () => { draw(await api.resetWebToken()); toast('合言葉を変えました。前のURLは使えなくなります'); } }, ic('refresh', 13), '合言葉を変える')),
       st.enabled && st.token ? h('div', { class: 'web-urls' },
         h('div', { class: 'hint' }, 'かんたん版(起動・停止・コンソールだけ): スマホのブラウザでこのURLを開いてください。'),
-        urlListWithQr(urls)) : null,
+        urlListWithQr(urls)) : '',
       renderFullRemote(st, draw));
   };
   api.webStatus().then(draw).catch((err) => body.replaceChildren(cleanError(err)));

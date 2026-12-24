@@ -4,10 +4,13 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+const i18n = require('../renderer/i18n.js');
+
 const PROXY_ID = 'proxy';
 
-function page() {
-  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+function page(lang) {
+  const t = (x) => (lang === 'en' ? i18n.tr(x) : x);
+  return `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Shardhub</title><meta name="theme-color" content="#14171d">
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;background:#111419;color:#e6ebf2;-webkit-tap-highlight-color:transparent}
@@ -25,26 +28,26 @@ header h1{font-size:17px;margin:0;flex:1}header button{background:none;border:0;
 .tag{font-size:11px;padding:2px 7px;border-radius:99px;background:#26303d;color:#9fb3c8;margin-left:6px}
 .players{color:#7dd3a8;font-size:12.5px;margin-top:4px}.err{color:#f87171;padding:16px}
 </style></head><body>
-<header><button id="back" style="display:none">‹ 戻る</button><h1 id="title">サーバー</h1><button id="reload">更新</button></header>
+<header><button id="back" style="display:none">${t('‹ 戻る')}</button><h1 id="title">${t('サーバー')}</h1><button id="reload">${lang === 'en' ? 'Refresh' : '更新'}</button></header>
 <div id="app" class="list"></div>
 <script>
 const $=(s)=>document.querySelector(s);const app=$('#app');let cur=null,since=0,timer=null;
-const LABEL={running:'稼働中',starting:'起動中…',stopping:'停止中…',stopped:'停止'};
-async function api(p,opt){const r=await fetch('/api/'+p,Object.assign({headers:{'Content-Type':'application/json'}},opt||{}));if(r.status===401){app.innerHTML='<div class="err">合言葉が違うか、期限切れです。アプリの設定に出ているURLを開き直してください。</div>';throw 0;}const j=await r.json();if(!r.ok)throw new Error(j.error||'エラー');return j;}
+const LABEL={running:'${t('稼働中')}',starting:'${t('起動中…')}',stopping:'${t('停止中…')}',stopped:'${lang === 'en' ? 'Stopped' : '停止'}'};
+async function api(p,opt){const r=await fetch('/api/'+p,Object.assign({headers:{'Content-Type':'application/json'}},opt||{}));if(r.status===401){app.innerHTML='<div class="err">${t('合言葉が違うか、期限切れです。アプリの設定に出ているURLを開き直してください。')}</div>';throw 0;}const j=await r.json();if(!r.ok)throw new Error(j.error||'${t('エラー')}');return j;}
 function esc(s){return String(s).replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 async function act(id,a){try{await api(id+'/'+a,{method:'POST'});}catch(e){if(e)alert(e.message);}setTimeout(cur?openServer.bind(null,cur,true):list,600);}
-async function list(){cur=null;clearInterval(timer);$('#back').style.display='none';$('#title').textContent='サーバー';
+async function list(){cur=null;clearInterval(timer);$('#back').style.display='none';$('#title').textContent='${t('サーバー')}';
  const s=await api('state');app.className='list';
  app.innerHTML=s.servers.map((e)=>'<div class="card '+e.status+'"><div class="row" onclick="openServer(\\''+e.id+'\\')"><span class="dot"></span><span class="name">'+esc(e.name)+'</span><span class="sub">'+LABEL[e.status]+' ›</span></div>'+
- '<div class="sub">'+esc(e.info)+(e.page==='standalone'?'<span class="tag">単体</span>':'')+'</div>'+(e.players.length?'<div class="players">● '+e.players.map(esc).join(', ')+'</div>':'')+
- '<div class="btns"><button class="go" '+(e.status!=='stopped'?'disabled':'')+' onclick="act(\\''+e.id+'\\',\\'start\\')">起動</button><button class="stop" '+(e.status==='stopped'?'disabled':'')+' onclick="act(\\''+e.id+'\\',\\'stop\\')">停止</button><button '+(e.status!=='running'?'disabled':'')+' onclick="act(\\''+e.id+'\\',\\'restart\\')">再起動</button></div></div>').join('')||'<div class="sub">サーバーがありません</div>';
+ '<div class="sub">'+esc(e.info)+(e.page==='standalone'?'<span class="tag">${t('単体')}</span>':'')+'</div>'+(e.players.length?'<div class="players">● '+e.players.map(esc).join(', ')+'</div>':'')+
+ '<div class="btns"><button class="go" '+(e.status!=='stopped'?'disabled':'')+' onclick="act(\\''+e.id+'\\',\\'start\\')">${t('起動')}</button><button class="stop" '+(e.status==='stopped'?'disabled':'')+' onclick="act(\\''+e.id+'\\',\\'stop\\')">${t('停止')}</button><button '+(e.status!=='running'?'disabled':'')+' onclick="act(\\''+e.id+'\\',\\'restart\\')">${t('再起動')}</button></div></div>').join('')||'<div class="sub">${t('サーバーがありません')}</div>';
  timer=setInterval(()=>{if(!cur)list().catch(()=>{});},5000);}
 async function openServer(id,keep){cur=id;clearInterval(timer);if(!keep)since=0;$('#back').style.display='';const s=await api('state');const e=s.servers.find((x)=>x.id===id);if(!e)return list();$('#title').textContent=e.name;
  if(!keep||!$('#con')){app.className='list';app.innerHTML='<div class="card '+e.status+'" id="srv"></div>';}
  $('#srv').className='card '+e.status;
  $('#srv').innerHTML='<div class="row"><span class="dot"></span><span class="name">'+esc(e.name)+'</span><span class="sub">'+LABEL[e.status]+'</span></div><div class="sub">'+esc(e.info)+'</div>'+(e.players.length?'<div class="players">● '+e.players.map(esc).join(', ')+'</div>':'')+
- '<div class="btns"><button class="go" '+(e.status!=='stopped'?'disabled':'')+' onclick="act(\\''+id+'\\',\\'start\\')">起動</button><button class="stop" '+(e.status==='stopped'?'disabled':'')+' onclick="act(\\''+id+'\\',\\'stop\\')">停止</button><button '+(e.status!=='running'?'disabled':'')+' onclick="act(\\''+id+'\\',\\'restart\\')">再起動</button></div>'+
- '<div class="con" id="con"></div><form class="send" id="f"><input id="cmd" placeholder="コマンド (例: say こんにちは)" autocomplete="off" autocapitalize="off"><button>送信</button></form>';
+ '<div class="btns"><button class="go" '+(e.status!=='stopped'?'disabled':'')+' onclick="act(\\''+id+'\\',\\'start\\')">${t('起動')}</button><button class="stop" '+(e.status==='stopped'?'disabled':'')+' onclick="act(\\''+id+'\\',\\'stop\\')">${t('停止')}</button><button '+(e.status!=='running'?'disabled':'')+' onclick="act(\\''+id+'\\',\\'restart\\')">${t('再起動')}</button></div>'+
+ '<div class="con" id="con"></div><form class="send" id="f"><input id="cmd" placeholder="${t('コマンド (例: say こんにちは)')}" autocomplete="off" autocapitalize="off"><button>${t('送信')}</button></form>';
  $('#f').onsubmit=async(ev)=>{ev.preventDefault();const c=$('#cmd').value.trim();if(!c)return;$('#cmd').value='';try{await api(id+'/command',{method:'POST',body:JSON.stringify({cmd:c})});}catch(e){if(e)alert(e.message);}poll();};
  since=0;await poll();timer=setInterval(()=>{if(cur===id)poll().catch(()=>{});},2000);}
 async function poll(){if(!cur)return;const r=await api(cur+'/logs?since='+since);const c=$('#con');if(!c)return;const atBottom=c.scrollHeight-c.scrollTop-c.clientHeight<40;if(r.reset)c.textContent='';c.textContent+=r.lines.join('\\n')+(r.lines.length?'\\n':'');since=r.next;if(atBottom)c.scrollTop=c.scrollHeight;}
@@ -53,8 +56,9 @@ list().catch((e)=>{if(e)app.innerHTML='<div class="err">'+esc(e.message)+'</div>
 </script></body></html>`;
 }
 
-function loginPage(msg, hasCode) {
-  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+function loginPage(msg, hasCode, lang) {
+  const t = (x) => (lang === 'en' ? i18n.tr(x) : x);
+  return `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Shardhub</title><meta name="theme-color" content="#111419"><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Segoe UI",sans-serif;background:#111419;color:#e6ebf2}
 form{width:min(360px,90vw);padding:30px 24px;border-radius:22px;background:#1a1f27;border:1px solid #262c36;text-align:center}
@@ -64,9 +68,9 @@ button{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:0;backg
 .err{color:#f87171;font-size:13px;margin-top:10px;min-height:1.4em}
 </style></head><body><form method="POST" action="/app/login">
 <img src="/app/assets/logo.png" alt=""><h1>Shardhub</h1>
-<p>${hasCode ? 'アプリで決めた「秘密のコード」を入れてください。' : 'まだ秘密のコードが決まっていません。パソコンのアプリの「設定 → スマホ・連携」で決めてください。'}</p>
-${hasCode ? '<input name="code" type="password" inputmode="text" autocomplete="current-password" autofocus required maxlength="32"><button>ひらく</button>' : ''}
-<div class="err">${msg || ''}</div></form></body></html>`;
+<p>${t(hasCode ? 'アプリで決めた「秘密のコード」を入れてください。' : 'まだ秘密のコードが決まっていません。パソコンのアプリの「設定 → スマホ・連携」で決めてください。')}</p>
+${hasCode ? '<input name="code" type="password" inputmode="text" autocomplete="current-password" autofocus required maxlength="32"><button>' + t('ひらく') + '</button>' : ''}
+<div class="err">${t(msg || '')}</div></form></body></html>`;
 }
 
 // スマホのブラウザでは使えない(パソコンの画面にダイアログが出てしまう)もの
@@ -118,6 +122,9 @@ class WebPanel {
     });
   }
 
+  /** 画面の言語。アプリの設定に合わせる */
+  _lang() { try { return this.full && this.full.lang() === 'en' ? 'en' : 'ja'; } catch { return 'ja'; } }
+
   async _handleFull(req, res, w, url) {
     const ip = req.socket.remoteAddress || '';
     const html = (code, body, headers = {}) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(body); };
@@ -128,7 +135,7 @@ class WebPanel {
     if (p === '/app/assets/logo.png') return this._static(res, 'assets/logo.png');
     if (p === '/app/login' && req.method === 'POST') {
       const f = this.fails.get(ip) || { n: 0, until: 0 };
-      if (f.until > Date.now()) return html(429, loginPage(`間違いが多いので、${Math.ceil((f.until - Date.now()) / 60000)}分ほど待ってください。`, true));
+      if (f.until > Date.now()) return html(429, loginPage(`間違いが多いので、${Math.ceil((f.until - Date.now()) / 60000)}分ほど待ってください。`, true, this._lang()));
       const body = new URLSearchParams(await this._body(req, 4096));
       const code = String(body.get('code') || '');
       const hash = crypto.createHash('sha256').update(w.salt + code).digest('hex');
@@ -138,14 +145,14 @@ class WebPanel {
         if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }
         this.fails.set(ip, f);
         await new Promise((r) => setTimeout(r, 600));
-        return html(401, loginPage('コードが違います。', true));
+        return html(401, loginPage('コードが違います。', true, this._lang()));
       }
       this.fails.delete(ip);
       return html(303, '', { Location: '/app/', 'Set-Cookie': `mcsmfull=${encodeURIComponent(this._session(w))}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict` });
     }
     if (!this._fullAuthed(req, w)) {
       if (p.startsWith('/app/rpc/') || p === '/app/events') return json(401, { error: 'unauthorized' });
-      return html(200, loginPage('', !!w.codeHash));
+      return html(200, loginPage('', !!w.codeHash, this._lang()));
     }
     if (p === '/app/logout') return html(303, '', { Location: '/app/', 'Set-Cookie': 'mcsmfull=; Path=/; Max-Age=0' });
     if (p === '/app/events') {
@@ -243,13 +250,14 @@ class WebPanel {
     if (!this._authed(req, w)) {
       if (url.pathname.startsWith('/api/')) return json(401, { error: 'unauthorized' });
       res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end('<meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:20px">Shardhub: アプリの「設定 → スマホから操作」に出ているURL(合言葉つき)を開いてください。</p>');
+      const need = 'アプリの「設定 → スマホから操作」に出ているURL(合言葉つき)を開いてください。';
+      return res.end(`<meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:20px">Shardhub: ${this._lang() === 'en' ? i18n.tr(need) : need}</p>`);
     }
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
       if (url.searchParams.get('t')) headers['Set-Cookie'] = `mcsm=${encodeURIComponent(w.token)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`;
       res.writeHead(200, headers);
-      return res.end(page());
+      return res.end(page(this._lang()));
     }
     const parts = url.pathname.split('/').filter(Boolean); // api, ...
     if (parts[0] !== 'api') return json(404, { error: 'not found' });

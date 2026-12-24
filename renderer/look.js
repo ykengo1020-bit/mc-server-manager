@@ -184,16 +184,18 @@ function colorPicker(initial, onChange) {
 
 /** エディターの右に出す、小さなアプリの見本 (今の色がそのまま使われる) */
 function lookPreview() {
+  // 見本の名前は辞書に入れない(同じ名前のサーバーを作った人の画面で、その名前まで英語に変わってしまうため)
+  const NAMES = (window.MCSM_I18N || {}).lang === 'en' ? ['Lobby', 'Survival', 'Creative', 'Modded'] : ['ロビー', 'サバイバル', '建築', 'MODサーバー'];
   return h('div', { class: 'lp-app' },
     h('div', { class: 'lp-side' },
       h('div', { class: 'lp-brand' }, h('img', { src: 'assets/logo.png', alt: '' }), h('b', {}, 'Shardhub')),
       h('div', { class: 'lp-nav on' }, ic('home', 14), 'ホーム'), h('div', { class: 'lp-nav' }, ic('grid', 14), '機能一覧'),
       h('div', { class: 'lp-label' }, 'サーバー'),
-      ...[['ロビー', '#e0559b'], ['サバイバル', '#3b82f6'], ['建築', '#a07850']].map(([n, c], i) => h('div', { class: 'lp-srv' }, h('i', { style: `background:${c}` }), n, i === 0 ? h('span', { class: 'lp-dot' }) : null))),
+      ...[[NAMES[0], '#e0559b'], [NAMES[1], '#3b82f6'], [NAMES[2], '#a07850']].map(([n, c], i) => h('div', { class: 'lp-srv' }, h('i', { style: `background:${c}` }), n, i === 0 ? h('span', { class: 'lp-dot' }) : null))),
     h('div', { class: 'lp-main' },
       h('div', { class: 'lp-title' }, 'ハブネットワーク'), h('div', { class: 'lp-sub' }, 'プロキシ(入口)からハブに入り、/server 名前 で移動します'),
       h('div', { class: 'lp-btns' }, h('span', { class: 'lp-btn primary' }, ic('play', 12), 'すべて起動'), h('span', { class: 'lp-btn' }, ic('copy', 12), 'ランチャーからコピー')),
-      h('div', { class: 'lp-cards' }, ...['ロビー', 'サバイバル', '建築', 'MODサーバー'].map((n, i) => h('div', { class: 'card lp-card' },
+      h('div', { class: 'lp-cards' }, ...NAMES.map((n, i) => h('div', { class: 'card lp-card' },
         h('div', { class: 'lp-card-h' }, h('i', { style: `background:${['#e0559b', '#3b82f6', '#a07850', '#f97316'][i]}` }), h('b', {}, n)),
         h('div', { class: 'lp-line' }), h('div', { class: 'lp-line short' }),
         h('div', { class: 'lp-card-f' }, h('span', { class: `lp-pill ${i === 0 ? 'run' : ''}` }, i === 0 ? '稼働中' : '停止中'), h('span', { class: `lp-btn small ${i === 0 ? '' : 'green'}` }, i === 0 ? '停止' : '起動')))))));
@@ -283,7 +285,7 @@ function openLookEditor() {
     saveLook(st, true); markPresets(); syncControls(); drawTabs(); swatchRow(); picker.set(c[target] || curVar('--accent'));
     return u;
   };
-  const codeIn = h('input', { type: 'text', class: 'no-tr', placeholder: 'SHT1: で始まるコードを貼る' });
+  const codeIn = h('input', { type: 'text', placeholder: 'SHT1: で始まるコードを貼る' });
   const footer = h('div', { class: 'le-foot' },
     h('div', { class: 'le-save' }, nameIn, h('button', { class: 'btn primary', onclick: () => {
       const n = nameIn.value.trim() || `マイプリセット ${st.userPresets.length + 1}`;
