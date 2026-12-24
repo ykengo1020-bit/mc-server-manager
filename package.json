@@ -1,7 +1,7 @@
 {
   "name": "mc-server-manager",
   "productName": "Shardhub",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "ハブ鯖とMOD/プラグインサーバーをまとめて管理するデスクトップアプリ",
   "main": "boot.js",
   "scripts": {
