@@ -1,8 +1,6 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { Readable } = require('stream');
-const { pipeline } = require('stream/promises');
 
 const UA = 'MCServerManager/0.1 (desktop app)';
 
@@ -32,19 +30,33 @@ async function download(url, dest, onProgress, { sha1, sha256 } = {}) {
       // 配布元が中身の印(Content-MD5)を付けてくれていれば、それでも確かめる
       const md5 = /^[A-Za-z0-9+/]{22}==$/.test(res.headers.get('content-md5') || '') && !res.headers.get('content-encoding') ? res.headers.get('content-md5') : null;
       const hMd5 = md5 ? crypto.createHash('md5') : null;
-      const src = Readable.fromWeb(res.body);
-      src.on('data', (chunk) => {
-        got += chunk.length;
-        if (h1) h1.update(chunk);
-        if (h256) h256.update(chunk);
-        if (hMd5) hMd5.update(chunk);
-        if (onProgress) onProgress(got, total);
-      });
-      await pipeline(src, fs.createWriteStream(tmp));
+      // 受け取った中身は、書き終わる前に次のデータで上書きされることがある。
+      // なので、受け取ったらすぐ写しを取り、書いたあとのファイルも読み直して確かめる
+      const hSent = crypto.createHash('sha256');
+      const reader = res.body.getReader();
+      const out = await fs.promises.open(tmp, 'w');
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = Buffer.from(value);
+          got += chunk.length;
+          hSent.update(chunk);
+          if (h1) h1.update(chunk);
+          if (h256) h256.update(chunk);
+          if (hMd5) hMd5.update(chunk);
+          for (let w = 0; w < chunk.length;) w += (await out.write(chunk, w, chunk.length - w)).bytesWritten;
+          if (onProgress) onProgress(got, total);
+        }
+      } finally {
+        await out.close();
+        reader.cancel().catch(() => {});
+      }
       if (total && got !== total) throw new Error(`ダウンロードが途中で切れました (${got}/${total} バイト)`);
       if (h1 && h1.digest('hex') !== String(sha1).toLowerCase()) throw new Error('ダウンロードしたファイルが壊れています (sha1が一致しません)');
       if (h256 && h256.digest('hex') !== String(sha256).toLowerCase()) throw new Error('ダウンロードしたファイルが壊れています (sha256が一致しません)');
       if (hMd5 && hMd5.digest('base64') !== md5) throw new Error('ダウンロードしたファイルが壊れています (md5が一致しません)');
+      if (await hashFile(tmp, 'sha256') !== hSent.digest('hex')) throw new Error('ダウンロードしたファイルが壊れています (書きこみに失敗しました)');
       await fs.promises.rename(tmp, dest);
       return;
     } catch (e) {
