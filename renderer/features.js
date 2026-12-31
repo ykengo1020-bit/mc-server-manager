@@ -1,4 +1,4 @@
-/* global $, h, ic, ui, api, toast, renderSidebar, renderMain, openModal, findEntry, allEntries, tabsFor, openAddServer, openModpackImport, openLauncherImport, openExportPack, openWorldImport, openIconMaker, startTour, showWelcome, MOD_TYPES, PROXY_ID */
+/* global $, h, ic, ui, api, toast, renderSidebar, renderMain, openModal, findEntry, allEntries, tabsFor, openAddServer, openModpackImport, openLauncherImport, openExportPack, openWorldImport, openWorldRemake, openIconMaker, startTour, showWelcome, MOD_TYPES, PROXY_ID */
 // 機能一覧: アプリでできることを全部並べて、検索して、押すとその画面に飛ぶ(Ctrl+K)
 
 const FEATURE_CATS = [
@@ -50,6 +50,7 @@ const FEATURES = [
   { cat: 'manage', icon: 'sparkles', title: 'NPC・メニュー', desc: '押すとコマンドが動くNPCやメニューを作る', keys: 'npc actions menu', go: () => goServerTab('actions') },
   { cat: 'safe', icon: 'archive', title: 'バックアップ', desc: 'ワールドを保存して、いつでも戻す', keys: 'backup restore 復元', go: () => goServerTab('backups') },
   { cat: 'safe', icon: 'globe', title: 'シングルのワールドを持ってくる', desc: 'ひとりで遊んだワールドをサーバーに', keys: 'world saves ワールド', go: withServer((e) => openWorldImport(e)) },
+  { cat: 'safe', icon: 'layers', title: 'ワールドを作り直す', desc: 'フラットの地層やバイオームを選んで、新しいワールドに', keys: 'flat superflat amplified biome world 地層 フラット バイオーム', go: withServer((e) => openWorldRemake(e)) },
   { cat: 'safe', icon: 'zap', title: '軽くする・メモリ', desc: "Aikar's flags とメモリの大きさ", keys: 'aikar memory java 重い', go: () => goServerTab('settings') },
   { cat: 'app', icon: 'sun', title: 'ライト・ダーク', desc: '見た目とアニメーション', keys: 'theme dark light 外観', go: () => goSettingsPage('look') },
   { cat: 'app', icon: 'palette', title: '見た目のプリセット', desc: 'ミッドナイト・サクラ・ガラスなど', keys: 'theme preset color 色 テーマ ガラス', go: () => goSettingsPage('look') },

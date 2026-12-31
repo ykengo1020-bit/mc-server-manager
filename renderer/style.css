@@ -1499,3 +1499,41 @@ button.wc-card { font: inherit; color: inherit; text-align: left; cursor: pointe
 .le-tabs .seg-btn { white-space: nowrap; font-size: 12px; padding: 0 6px; gap: 5px; }
 .le-left { overflow-x: hidden; }
 .le-sw { padding: 0; min-width: 0; width: 100%; }
+
+/* ---------- ワールドの種類と地層 ---------- */
+.wt { display: flex; flex-direction: column; gap: 14px; }
+.wt-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
+.wt-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 11px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--bg-deep); cursor: pointer; transition: border-color .12s, background .12s; }
+.wt-card:hover:not(:disabled) { border-color: var(--raised-3); }
+.wt-card.on { border-color: var(--accent); background: var(--accent-soft); }
+.wt-card:disabled { opacity: .5; cursor: not-allowed; }
+.wt-card:focus-visible, .ly-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wt-name { font-weight: 800; font-size: 13.5px; }
+.wt-desc { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.wt-row { display: flex; gap: 14px; flex-wrap: wrap; }
+.wt-row > .field { flex: 1 1 180px; margin: 0; }
+.wt-row > .field:last-child { flex: 0 0 auto; }
+.wt-sw { display: flex; align-items: center; gap: 9px; height: 40px; font-size: 13px; }
+.ly-box { border: 1px solid var(--line); border-radius: 13px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.ly-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ly-title { font-weight: 800; }
+.ly-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+button.chip { font-family: inherit; }
+.ly-rows { display: flex; flex-direction: column; gap: 6px; }
+.ly-add { align-self: flex-start; }
+.ly-edge { color: var(--muted); font-size: 11.5px; padding-left: 4px; }
+.ly-row { display: flex; align-items: center; gap: 8px; }
+.ly-row .select { flex: 1; min-width: 120px; }
+.ly-sw { width: 38px; height: 38px; border-radius: 7px; flex-shrink: 0; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), inset 0 -8px 12px rgba(0, 0, 0, .18); }
+.ly-sw.air { box-shadow: inset 0 0 0 1.5px var(--line); }
+.ly-num { display: flex; align-items: center; gap: 4px; }
+.ly-num input[type=number] { width: 72px; text-align: center; padding: 9px 4px; }
+.ly-btn { width: 32px; height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised-2); display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
+.ly-btn:hover:not(:disabled) { background: var(--raised-3); }
+.ly-btn:disabled { opacity: .35; cursor: not-allowed; }
+.ly-btn.up .ic { transform: rotate(180deg); }
+.ly-textpane { display: flex; flex-direction: column; gap: 6px; }
+.ly-text { font-size: 15px; line-height: 1.7; }
+.ly-sum { display: flex; gap: 16px; align-items: center; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.ly-sum.bad { color: var(--danger); gap: 6px; }
+@media (max-width: 620px) { .ly-row { flex-wrap: wrap; } }

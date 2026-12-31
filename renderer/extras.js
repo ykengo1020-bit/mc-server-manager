@@ -65,20 +65,20 @@ function renderStats(e) {
     const running = e.status === 'running' || e.status === 'starting';
     const tiles = h('div', { class: 'stat-tiles' },
       h('div', { class: 'card stat' }, h('div', { class: 'v' }, cur ? `${cur.cpu.toFixed(1)}%` : '-'), h('div', { class: 'k' }, `CPU (全${s.cores}コア中)`)),
-      h('div', { class: 'card stat' }, h('div', { class: 'v' }, cur ? `${(cur.mem / 1024).toFixed(2)} GB` : '-'), h('div', { class: 'k' }, `メモリ (上限 ${gb(e.memory)})`)),
+      h('div', { class: 'card stat' }, h('div', { class: 'v' }, cur ? `${(cur.mem / 1024).toFixed(2)} GB` : '-'), h('div', { class: 'k' }, e.memory ? `メモリ (上限 ${gb(e.memory)})` : 'メモリ')),
       h('div', { class: 'card stat' }, h('div', { class: 'v' }, running ? String(players.length) : '-'), h('div', { class: 'k' }, 'オンライン')),
       h('div', { class: 'card stat' }, h('div', { class: 'v' }, s.uptime[e.id] ? fmtUptime(s.uptime[e.id]) : '-'), h('div', { class: 'k' }, '起動してから')));
     const body = !running
       ? [tiles, h('div', { class: 'empty' }, ic('activity', 22), 'サーバーが動いているときに、CPU・メモリのグラフとオンラインのプレイヤーが出ます')]
       : [tiles,
         h('div', { class: 'card' }, h('h3', {}, ic('cpu', 16), 'CPU'), sparkline(arr.map((p) => p.cpu), { max: Math.max(25, ...arr.map((p) => p.cpu)) * 1.1, color: '#4c9dff', unit: '%' })),
-        h('div', { class: 'card' }, h('h3', {}, ic('memory', 16), 'メモリ'), sparkline(arr.map((p) => p.mem / 1024), { max: Math.max(e.memory / 1024, ...arr.map((p) => p.mem / 1024)) * 1.05, color: '#34d399', unit: ' GB' })),
+        h('div', { class: 'card' }, h('h3', {}, ic('memory', 16), 'メモリ'), sparkline(arr.map((p) => p.mem / 1024), { max: Math.max((e.memory || 512) / 1024, ...arr.map((p) => p.mem / 1024)) * 1.05, color: '#34d399', unit: ' GB' })),
         h('div', { class: 'card' }, h('h3', {}, ic('users', 16), `オンラインのプレイヤー (${players.length})`),
           players.length
             ? h('div', { class: 'online-list' }, players.map((n) => h('div', { class: 'online-p' },
               h('img', { class: 'head', src: `https://mc-heads.net/avatar/${encodeURIComponent(n)}/32`, alt: '', onerror: (ev) => ev.target.replaceWith(h('div', { class: 'head ph' }, ic('user', 14))) }),
               h('span', {}, n),
-              h('button', { class: 'btn ghost small', title: 'キック', onclick: () => act(() => api.command(e.id, `kick ${n}`)) }, 'キック'))))
+              h('button', { class: 'btn ghost small', title: 'キック', onclick: () => act(() => api.command(e.id, e.type === 'bedrock' ? `kick "${n}"` : `kick ${n}`)) }, 'キック'))))
             : h('p', { class: 'hint' }, 'だれも入っていません'))];
     box.replaceChildren(...body, h('p', { class: 'hint' }, 'グラフは約4秒ごとに更新されます(この画面を開いている間だけ計測します)。'));
     return true;
@@ -198,7 +198,7 @@ function renderBackups(e) {
           h('button', { class: 'btn primary', onclick: () => runTask('ワールドをバックアップ中', async () => { await api.backup(e.id, 'world'); await load(); }) }, ic('archive', 14), 'ワールドをバックアップ'),
           h('button', { class: 'btn', onclick: () => runTask('サーバー全体をバックアップ中', async () => { await api.backup(e.id, 'full'); await load(); }) }, ic('package', 14), 'サーバー全体 (MOD・設定も)'),
           h('button', { class: 'btn ghost', onclick: () => act(() => api.openBackupFolder(e.id)) }, ic('folder', 14), '保存先を開く'),
-          h('button', { class: 'btn ghost', onclick: () => openWorldImport(e) }, ic('globe', 14), 'シングルのワールドを持ってくる')),
+          e.type === 'bedrock' ? null : h('button', { class: 'btn ghost', onclick: () => openWorldImport(e) }, ic('globe', 14), 'シングルのワールドを持ってくる')),
         h('p', { class: 'hint' }, `新しいものから ${(ui.data.settings && ui.data.settings.backupKeep) || 10} 個まで残します(アプリの設定で変えられます)。決まった時間に自動で作るには「スケジュール」タブを使ってください。`)),
       h('div', { class: 'card' },
         h('h3', {}, ic('history', 16), `バックアップ一覧 (${list.length})`),
@@ -287,7 +287,7 @@ function renderUpdateCard(e) {
   } }, ic('refresh', 14), '更新を確認');
   return h('div', { class: 'card' },
     h('h3', {}, ic('download', 16), 'アップデート'),
-    h('p', { class: 'desc' }, e.id === PROXY_ID ? 'Velocityを最新にします。' : 'Minecraftのバージョンはそのままで、サーバー本体(Paperのビルド・MODローダー)を新しくします。念のため先にバックアップを作るのがおすすめです。'),
+    h('p', { class: 'desc' }, e.id === PROXY_ID ? 'Velocityを最新にします。' : e.type === 'bedrock' ? '統合版はスマホなどのアプリが自動で新しくなるので、入れなくなったらここで最新にしてください。ワールドと設定は残し、先に自動でバックアップします。' : 'Minecraftのバージョンはそのままで、サーバー本体(Paperのビルド・MODローダー)を新しくします。念のため先にバックアップを作るのがおすすめです。'),
     h('div', { class: 'row-btns' }, btn), out);
 }
 
@@ -323,6 +323,11 @@ function openClone(e) {
 }
 
 function renderPublicCard(e) {
+  if (e.type === 'bedrock') {
+    return h('div', { class: 'card' },
+      h('h3', {}, ic('globe', 16), '外から参加'),
+      h('p', { class: 'desc' }, `家の外の友達も入れるには、ルーターでポート ${e.port} の TCP と UDP の両方を、このPCに開けてください。そのうえで「プロパティ」の「外から見たIPアドレス」に、家のグローバルIPを入れます。`));
+  }
   const addr = h('input', { type: 'text', value: e.publicAddress || '', placeholder: '例: example-name.gl.joinmc.link' });
   // ハブのサーバーは、友達はプロキシ(入口)から入るので、プロキシのポートをトンネルにする
   const viaProxy = e.id !== PROXY_ID && !e.standalone && ui.data.proxy;

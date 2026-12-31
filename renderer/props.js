@@ -78,6 +78,25 @@ const PROP_META = {
   'bug-report-link': { g: 'other', label: 'バグ報告のリンク', type: 'text' },
 };
 
+/** 統合版サーバーの server.properties (Java版と意味が違うもの・統合版だけのもの) */
+const BEDROCK_META = {
+  'server-name': { g: 'basic', label: 'サーバーの名前', desc: '統合版のサーバー一覧に表示される名前', type: 'text' },
+  gamemode: { g: 'basic', label: 'ゲームモード', desc: '初めて入った人のゲームモード', type: 'select', options: opt([['survival', 'サバイバル'], ['creative', 'クリエイティブ'], ['adventure', 'アドベンチャー']]) },
+  'allow-cheats': { g: 'game', label: 'チート(コマンド)を使える', desc: 'オンにすると、オペレーターがゲーム内でコマンドを使えます', type: 'bool' },
+  'level-name': { g: 'world', label: 'ワールドの名前', desc: '変えると新しいワールドが作られます', type: 'text' },
+  'default-player-permission-level': { g: 'player', label: '初めて入った人の権限', type: 'select', options: opt([['visitor', '見るだけ (visitor)'], ['member', 'ふつう (member)'], ['operator', '管理者 (operator)']]) },
+  'allow-list': { g: 'player', label: 'ホワイトリスト', desc: '有効にすると、一覧の人だけが入れます', type: 'bool' },
+  'online-mode': { g: 'player', label: 'Xboxアカウントの確認', desc: '本物のアカウントか確かめます。オフにすると、なりすましができてしまいます', type: 'bool' },
+  'texturepack-required': { g: 'player', label: 'リソースパックを必須にする', type: 'bool' },
+  'player-idle-timeout': { g: 'player', label: '放置したら切断 (分)', desc: '0で切断しない', type: 'number', min: 0 },
+  'server-port': { g: 'net', label: 'ポート', desc: '統合版の標準は 19132 (TCPとUDPの両方を使います)', type: 'number', min: 1024, max: 65535 },
+  'server-public-ip': { g: 'net', label: '外から見たIPアドレス', desc: '家の外の人を入れるときだけ、家のグローバルIPを入れます', type: 'text' },
+  'enable-lan-visibility': { g: 'net', label: 'LANのゲーム一覧に出す', desc: '同じWi-Fiの人の「フレンド」や「LANゲーム」に表示します', type: 'bool' },
+  'view-distance': { g: 'net', label: '描画距離 (チャンク)', desc: '小さくすると軽くなります', type: 'number', min: 5, max: 96 },
+  'tick-distance': { g: 'net', label: '動く範囲 (チャンク)', desc: 'モブや作物が動く範囲。小さくすると軽くなります', type: 'number', min: 4, max: 12 },
+  'max-threads': { g: 'net', label: '使うCPUの数', desc: '0でできるだけ多く使います', type: 'number', min: 0 },
+};
+
 /** Minecraftの既定値 (server.properties にまだ書かれていないときに表示する) */
 const PROP_DEFAULTS = {
   motd: 'A Minecraft Server', 'max-players': '20', gamemode: 'survival', difficulty: 'easy', hardcore: 'false', pvp: 'true',

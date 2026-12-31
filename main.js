@@ -5,16 +5,19 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const path = require('path');
 const os = require('os');
-const { Manager } = require('./src/manager');
+const { Manager, PROXY_ID } = require('./src/manager');
 const { Extras } = require('./src/extras');
 const { More } = require('./src/more');
 const { WebPanel } = require('./src/webpanel');
 const share = require('./src/share');
+const worldgen = require('./src/worldgen');
+const worldParse = require('./renderer/worldparse.js');
 const worlds = require('./src/worlds');
 const sdata = require('./src/serverdata');
 const { spawn } = require('child_process');
 const { download } = require('./src/net');
 const providers = require('./src/providers');
+const bedrock = require('./src/bedrock');
 const i18n = require('./renderer/i18n.js');
 const APP_VERSION = require('./package.json').version;
 /** 画面の言語: 設定の lang (ja / en)。自動ならWindowsの言語が日本語かどうかで決める */
@@ -301,13 +304,18 @@ function powershell(command) {
   });
 }
 
+/** Geyserを入れたサーバーの、統合版用ポート。今の統合版は最初にTCPでつなぎ、そのあとUDPで遊ぶので両方いる */
+function geyserPorts() {
+  return [manager.cfg.proxy, ...manager.cfg.servers].filter((s) => s && s.bedrockPort && (s.id === PROXY_ID || s.standalone)).map((s) => s.bedrockPort);
+}
 function publicPorts() {
   const web = manager.settings().web || {};
-  return [...new Set([manager.cfg.proxy && manager.cfg.proxy.port, ...manager.cfg.servers.filter((s) => s.standalone).map((s) => s.port), web.enabled && (web.port || 8123)].filter(Boolean))];
+  return [...new Set([manager.cfg.proxy && manager.cfg.proxy.port, ...manager.cfg.servers.filter((s) => s.standalone).map((s) => s.port), ...geyserPorts(), web.enabled && (web.port || 8123)].filter(Boolean))];
 }
-/** 統合版(Geyser)用のUDPポート */
+/** 統合版(Geyserと統合版サーバー)用のUDPポート */
 function udpPorts() {
-  return [...new Set(manager.cfg.geyserUdp || [])];
+  const own = manager.cfg.servers.filter((s) => s.type === 'bedrock').map((s) => s.port);
+  return [...new Set([...geyserPorts(), ...own, ...(own.length ? [bedrock.LAN_PORT] : [])])];
 }
 const udpRule = (p) => `MC Server Manager UDP ${p}`;
 
@@ -336,6 +344,8 @@ async function openFirewall() {
       }
     }
   } catch (_) { /* */ }
+  // 統合版サーバーのプログラムも同じように、ブロックの設定があれば消す
+  for (const s of manager.cfg.servers) if (s.type === 'bedrock') javas.push(path.join(manager.dirOf(s.id), bedrock.exeName()));
   const q = (s) => `'${s.replace(/'/g, "''")}'`;
   const script = [
     `$javas = @(${javas.map(q).join(',')})`,
@@ -428,6 +438,7 @@ app.whenReady().then(() => {
     if (type === 'neoforge') return providers.neoforgeVersions();
     if (type === 'vanilla') return providers.vanillaVersions();
     if (type === 'spigot') return providers.spigotVersions();
+    if (type === 'bedrock') return [(await bedrock.latest()).version];
     throw new Error('未対応の種類です: ' + type);
   });
   handle('createNetwork', (opts) => manager.createNetwork(opts));
@@ -520,6 +531,7 @@ app.whenReady().then(() => {
   handle('importWorld', (id, src) => busyTask(async () => {
     const e = manager.entry(id);
     if (!e) throw new Error('サーバーが見つかりません');
+    if (e.type === 'bedrock') throw new Error('統合版サーバーには、Java版のワールドを入れられません');
     if (manager.statusOf(id) !== 'stopped') throw new Error('サーバーを止めてから入れ替えてください');
     const dir = manager.dirOf(id);
     const props = Object.fromEntries(await sdata.readProperties(dir).catch(() => []));
@@ -533,6 +545,30 @@ app.whenReady().then(() => {
     manager._task('✅ ワールドを入れ替えました。起動すると新しいワールドで遊べます');
     return true;
   }));
+  /** 今のワールドをバックアップしてから、選んだ種類で作り直す */
+  handle('worldOptions', async (id) => {
+    const e = manager.entry(id);
+    if (!e) throw new Error('サーバーが見つかりません');
+    return worldParse.fromProps(Object.fromEntries(await sdata.readProperties(manager.dirOf(id), e.type === 'bedrock').catch(() => [])), e.type);
+  });
+  handle('remakeWorld', (id, world) => busyTask(async () => {
+    const e = manager.entry(id);
+    if (!e) throw new Error('サーバーが見つかりません');
+    if (manager.statusOf(id) !== 'stopped') throw new Error('サーバーを止めてから作り直してください');
+    const dir = manager.dirOf(id);
+    const bed = e.type === 'bedrock';
+    worldgen.clean(world, e.type, e.mcVersion);
+    const props = Object.fromEntries(await sdata.readProperties(dir, bed).catch(() => []));
+    const level = path.join(bed ? 'worlds' : '', props['level-name'] || (bed ? 'Bedrock level' : 'world'));
+    if (fs.existsSync(path.join(dir, level))) {
+      manager._task('念のため、今のワールドをバックアップしています...');
+      const n = await extras.backup(id, { kind: 'world', reason: 'before-restore', silent: true });
+      manager._task(`✔ バックアップしました: ${n}`);
+    }
+    await worldgen.reset({ dir, type: e.type, version: e.mcVersion, world });
+    manager._task('✅ 準備ができました。次に起動すると、新しいワールドが作られます');
+    return true;
+  }));
   handle('pickServerFolder', async () => {
     const r = await dialog.showOpenDialog(win, { title: tr('取り込むサーバーのフォルダを選択'), properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
@@ -543,6 +579,7 @@ app.whenReady().then(() => {
   handle('createHubMenu', (opts) => more.createHubMenu(opts || {}));
   handle('geyserStatus', (id) => more.geyserStatus(id));
   handle('installGeyser', (id) => busyTask(() => more.installGeyser(id)));
+  handle('setBedrockPort', (id, port) => more.setBedrockPort(id, port));
   handle('aikarFlags', () => more.aikarFlags());
   handle('setAikar', (id, on) => more.setAikar(id, !!on));
   handle('installChunky', (id) => busyTask(() => more.installChunky(id)));

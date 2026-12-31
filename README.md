@@ -15,7 +15,8 @@ Minecraft のサーバーを、ボタンだけで作って・動かして・管�
 ## できること
 
 **サーバーを作る**
-- Paper / Spigot / Vanilla / Fabric / Forge / NeoForge に対応。バージョンを選ぶだけで作成
+- Paper / Spigot / Vanilla / Fabric / Forge / NeoForge と、統合版 (Bedrock) の公式サーバーに対応。バージョンを選ぶだけで作成
+- ワールドの種類 (フラット・アンプリファイド・シングルバイオームなど) と、フラットの地層をボタンや文で決められる
 - modpack の zip / .mrpack をドロップするだけでサーバーを作成 (Modrinth・CurseForge・サーバーパック)
 - 今あるサーバーのフォルダの取り込み・サーバーの複製
 

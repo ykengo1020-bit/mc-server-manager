@@ -7,7 +7,8 @@ const cfgFiles = require('./configfiles');
 
 // ---------- server.properties ----------
 
-async function readProperties(dir) {
+/** raw: 統合版サーバーは「\:」のようなエスケープを使わないので、そのまま読み書きする */
+async function readProperties(dir, raw = false) {
   const out = [];
   let text = '';
   try { text = await fsp.readFile(path.join(dir, 'server.properties'), 'utf8'); } catch { return out; }
@@ -16,7 +17,7 @@ async function readProperties(dir) {
     const i = line.indexOf('=');
     if (i < 0) continue;
     // server.properties は「\:」のようなエスケープを使うので戻す
-    out.push([line.slice(0, i).trim(), line.slice(i + 1).replace(/\\(.)/g, '$1')]);
+    out.push([line.slice(0, i).trim(), raw ? line.slice(i + 1) : line.slice(i + 1).replace(/\\(.)/g, '$1')]);
   }
   return out;
 }
@@ -25,9 +26,9 @@ function escapeValue(v) {
   return String(v).replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/=/g, '\\=').replace(/\n/g, '\\n');
 }
 
-async function writeProperties(dir, values) {
+async function writeProperties(dir, values, raw = false) {
   const escaped = {};
-  for (const [k, v] of Object.entries(values)) escaped[k] = escapeValue(v);
+  for (const [k, v] of Object.entries(values)) escaped[k] = raw ? String(v).replace(/[\r\n]+/g, ' ') : escapeValue(v);
   await cfgFiles.setProperties(path.join(dir, 'server.properties'), escaped);
 }
 

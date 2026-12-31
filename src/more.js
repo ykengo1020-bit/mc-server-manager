@@ -8,6 +8,8 @@ const providers = require('./providers');
 const { collect, writeZip } = require('./zipwriter');
 const { Zip } = require('./zip');
 const sd = require('./serverdata');
+const bedrock = require('./bedrock');
+const { cmpVer } = require('./versions');
 const { requiredJava } = require('./java');
 
 const PROXY_ID = 'proxy';
@@ -15,6 +17,10 @@ const UA = 'MCServerManager (desktop app)';
 const MODRINTH = 'https://api.modrinth.com/v2';
 const MOD_TYPES = ['fabric', 'forge', 'neoforge'];
 const AIKAR = '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true';
+/** 最新のGeyserよりこれ以上古い版は、今の統合版に対応していないとみなす(日) */
+const GEYSER_OLD_DAYS = 60;
+/** Geyserを動かすのに必要なJava */
+const GEYSER_JAVA = 21;
 const MENU_ID = 'mcsm-servers';
 
 const hashOf = (buf, algo) => crypto.createHash(algo).update(buf).digest('hex');
@@ -332,50 +338,98 @@ class More {
     return { paper: 'spigot', spigot: 'spigot', fabric: 'fabric', neoforge: 'neoforge' }[e.type] || null;
   }
 
+  _geyserFolder(e) {
+    return path.join(this.m.dirOf(e.id), e.id === PROXY_ID || ['paper', 'spigot'].includes(e.type) ? 'plugins' : 'mods');
+  }
+
+  _findJar(folder, re) {
+    try { return fs.readdirSync(folder).find((f) => re.test(f) && /\.jar$/i.test(f)); } catch { return undefined; }
+  }
+
   geyserStatus(id) {
     const e = this._need(id);
     const platform = this._geyserPlatform(e);
     if (!platform) return { supported: false };
-    const folder = path.join(this.m.dirOf(id), id === PROXY_ID || ['paper', 'spigot'].includes(e.type) ? 'plugins' : 'mods');
-    let files = [];
-    try { files = fs.readdirSync(folder); } catch { /* */ }
-    const geyser = files.find((f) => /^geyser.*\.jar$/i.test(f));
-    const floodgate = files.find((f) => /^floodgate.*\.jar$/i.test(f));
-    return { supported: true, platform, installed: !!geyser, geyser, floodgate, bedrockPort: e.bedrockPort || 19132 };
+    const folder = this._geyserFolder(e);
+    const geyser = this._findJar(folder, /^geyser/i);
+    const floodgate = this._findJar(folder, /^floodgate/i);
+    let written = null;
+    try { written = bedrock.readGeyserPort(fs.readFileSync(bedrock.geyserConfigFile(this.m.dirOf(id), e), 'utf8')); } catch { /* まだない */ }
+    // ファイルを直接直した人のために、書いてあるポートに合わせる
+    if (geyser && written && written !== e.bedrockPort) { e.bedrockPort = written; this.m._save(); }
+    return { supported: true, platform, installed: !!geyser, geyser, floodgate, bedrockPort: e.bedrockPort || this.m.nextBedrockPort() };
+  }
+
+  /** MOD版のGeyser / Floodgateは、Minecraftのバージョンごとに分かれている。合うものをModrinthから探す */
+  async _modGeyser(slug, e) {
+    const list = await fetchJson(`${MODRINTH}/project/${slug}/version?${new URLSearchParams({ loaders: JSON.stringify([e.type]) })}`);
+    const newest = (l) => l.slice().sort((a, b) => Date.parse(b.date_published) - Date.parse(a.date_published))[0];
+    const v = newest(list.filter((x) => x.game_versions.includes(e.mcVersion)));
+    return { v, top: newest(list), file: v && (v.files.find((f) => f.primary) || v.files[0]) };
   }
 
   async installGeyser(id) {
     const e = this._need(id);
     const platform = this._geyserPlatform(e);
     if (!platform) throw new Error('この種類のサーバーにはGeyserを入れられません (Paper / Spigot / Fabric / NeoForge / プロキシ)');
-    const isPlugin = id === PROXY_ID || ['paper', 'spigot'].includes(e.type);
-    const folder = path.join(this.m.dirOf(id), isPlugin ? 'plugins' : 'mods');
-    await fsp.mkdir(folder, { recursive: true });
-    const get = async (project, label) => {
-      this.m._task(`${label} をダウンロード中...`);
-      try {
-        await download(`https://download.geysermc.org/v2/projects/${project}/versions/latest/builds/latest/downloads/${platform}`, path.join(folder, `${label}-${platform}.jar`), this.m._progress(label));
-        return true;
-      } catch (err) {
-        // MOD版はModrinthにもある
-        if (isPlugin) throw err;
-        const slug = project === 'geyser' ? 'geyser' : 'floodgate';
-        const m = await providers.modrinthLatest(slug, { loaders: [e.type], gameVersions: [e.mcVersion] }).catch(() => null);
-        if (!m) throw new Error(`${label} の ${e.type} 版が見つかりませんでした`);
-        await download(m.url, path.join(folder, m.filename), this.m._progress(label));
-        return true;
+    const isProxy = id === PROXY_ID;
+    const isPlugin = isProxy || ['paper', 'spigot'].includes(e.type);
+    const folder = this._geyserFolder(e);
+    // 先に全部調べてから入れる(途中まで入って起動しなくなるのを防ぐ)
+    const jobs = [];
+    if (isPlugin) {
+      if (!isProxy && cmpVer(e.mcVersion, '1.20') < 0) throw new Error('今のGeyserは、Minecraft 1.20 より古いサーバーでは動きません');
+      const site = (project, name) => ({ name, file: `${name}-${platform}.jar`, re: new RegExp(`^${project}`, 'i'), url: `https://download.geysermc.org/v2/projects/${project}/versions/latest/builds/latest/downloads/${platform}` });
+      jobs.push(site('geyser', 'Geyser'), site('floodgate', 'Floodgate'));
+      // Geyserは最新のJava版として入るので、古いサーバーには ViaVersion が必要
+      if (!isProxy && !this._findJar(folder, /^viaversion/i)) {
+        const newest = (await providers.paperVersions().catch(() => []))[0];
+        if (newest !== e.mcVersion) {
+          const via = await providers.modrinthLatest('viaversion', { loaders: ['paper'] });
+          if (!via) throw new Error('ViaVersion が見つかりませんでした');
+          jobs.push({ name: 'ViaVersion', file: via.filename, url: via.url });
+        }
       }
-    };
-    await get('geyser', 'Geyser');
-    await get('floodgate', 'Floodgate');
-    // ハブネットワークならプロキシ(Velocity)に入れる。統合版の人はプロキシのポートではなく 19132 に来る
-    e.bedrockPort = e.bedrockPort || 19132;
-    this.cfg.geyserUdp = [...new Set([...(this.cfg.geyserUdp || []), e.bedrockPort])];
-    this.m._save();
-    this.m._task(`✅ Geyser と Floodgate を入れました。再起動すると統合版(スマホ・Switch・Xboxなど)から ポート ${e.bedrockPort} で入れます`);
-    if (e.mcVersion && !/^1\.2[1-9]|^26/.test(e.mcVersion) && id !== PROXY_ID) {
-      this.m._task('ℹ Geyserは新しいMinecraftに合わせて作られています。古いバージョンのサーバーでは ViaVersion も必要になることがあります');
+    } else {
+      const g = await this._modGeyser('geyser', e);
+      const f = await this._modGeyser('floodgate', e);
+      // 統合版は自動で最新になるので、更新が止まった版のGeyserを入れても入れない
+      const old = g.v && Date.parse(g.top.date_published) - Date.parse(g.v.date_published) > GEYSER_OLD_DAYS * 86400000;
+      if (!g.v || !f.v || old) throw new Error(`${e.mcVersion} の ${e.type === 'fabric' ? 'Fabric' : 'NeoForge'} 用のGeyserは更新が止まっていて、今の統合版からは入れません。新しいバージョンのサーバーか、Paper を使ってください`);
+      jobs.push({ name: 'Geyser', file: g.file.filename, re: /^geyser/i, url: g.file.url }, { name: 'Floodgate', file: f.file.filename, re: /^floodgate/i, url: f.file.url });
     }
+    if (this.m.procs.has(id)) { this.m._task('サーバーを止めています...'); await this.m.stop(id); }
+    await fsp.mkdir(folder, { recursive: true });
+    for (const j of jobs) {
+      this.m._task(`${j.name} をダウンロード中...`);
+      await download(j.url, path.join(folder, j.file), this.m._progress(j.name));
+      // 前の版が残っていると二重に読み込まれる
+      if (j.re) for (const f of await fsp.readdir(folder)) if (f !== j.file && j.re.test(f) && /\.jar$/i.test(f)) await fsp.rm(path.join(folder, f), { force: true });
+    }
+    const now = this.geyserStatus(id);
+    const taken = this.m.portUsers(now.bedrockPort, id).length > 0;
+    // 今のGeyserは Java 21 以上で動く。古いサーバーは、使うJavaを上げる
+    if (!isProxy && isPlugin && e.java < GEYSER_JAVA) {
+      e.java = GEYSER_JAVA;
+      this.m._task(`Geyserのために、このサーバーのJavaを ${GEYSER_JAVA} にしました`);
+    }
+    e.bedrockPort = taken ? this.m.nextBedrockPort() : now.bedrockPort;
+    await bedrock.writeGeyserConfig(this.m.dirOf(id), e, e.bedrockPort);
+    // これがオンだと、統合版の人のチャットが送れない
+    if (!isProxy) await sd.writeProperties(this.m.dirOf(id), { 'enforce-secure-profile': 'false' });
+    this.m._save();
+    this.m._task(`✅ Geyser と Floodgate を入れました。サーバーを起動すると、統合版(スマホ・Switch・Xboxなど)から ポート ${e.bedrockPort} で入れます`);
+  }
+
+  /** 統合版用のポートを変える */
+  async setBedrockPort(id, value) {
+    const e = this._need(id);
+    const port = this.m._validPort(value);
+    const users = this.m.portUsers(port, id);
+    if (port === e.port || users.length) throw new Error(`ポート ${port} は「${this.label(users[0] || e)}」が使っています。別の番号にしてください`);
+    await bedrock.writeGeyserConfig(this.m.dirOf(id), e, port);
+    e.bedrockPort = port;
+    this.m._save();
   }
 
   // ======================= 7. 軽くする =======================

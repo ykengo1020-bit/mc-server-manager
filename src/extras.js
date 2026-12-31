@@ -15,6 +15,7 @@ const cfgFiles = require('./configfiles');
 const PROXY_ID = 'proxy';
 const UA = 'MCServerManager (desktop app)';
 // バックアップに入れないもの(「サーバー全体」のとき)
+const bedrock = require('./bedrock');
 const FULL_SKIP = /^(libraries|versions|cache|logs|crash-reports|\.fabric|bundler|debug)(\/|$)|(^|\/)session\.lock$|\.(part|tmp)$/i;
 // ファイル管理で中身を開けるもの
 const TEXT_EXT = /\.(txt|json|json5|jsonc|ya?ml|toml|properties|cfg|conf|ini|log|md|mcmeta|sk|js|ts|zs|snbt|csv|xml|html|css|sh|bat|cmd|ps1|lang)$/i;
@@ -55,7 +56,20 @@ class Extras {
   _onLog(id, line) {
     if (id === PROXY_ID) return;
     let m;
-    if ((m = /\]: ([A-Za-z0-9_.]{2,16}) joined the game/.exec(line)) || (m = /\]: ([A-Za-z0-9_.]{2,16})(?:\[[^\]]*\])? logged in with entity id/.exec(line))) {
+    const srv = this.m.entry(id);
+    if (srv && srv.type === 'bedrock') {
+      const p = bedrock.parsePlayer(line);
+      if (!p) return;
+      const set = this.players.get(id) || new Set();
+      const changed = p.joined ? !set.has(p.name) && set.add(p.name) : set.delete(p.name);
+      if (!changed) return;
+      this.players.set(id, set);
+      this.m.emit('players', id);
+      this._discord(p.joined ? 'join' : 'leave', { player: p.name, server: this.label(srv) });
+      return;
+    }
+    // 新しいMinecraftは前に「System chat: 」が付く。[ ] の中のアドレスは、IPv6だと [/[2001:...]:0] の形になる
+    if ((m = /\]: (?:System chat: )?([A-Za-z0-9_.]{2,16}) joined the game/.exec(line)) || (m = /\]: ([A-Za-z0-9_.]{2,16})(?:\[\S*\])? logged in with entity id/.exec(line))) {
       const set = this.players.get(id) || new Set();
       if (!set.has(m[1])) {
         set.add(m[1]);
@@ -73,7 +87,7 @@ class Extras {
       // ゲーム内のチャット
       const msg = m[2].replace(/[\u0000-\u001f\u007f]/g, '').replace(/§[0-9a-fk-or]/gi, '').replace(/&[0-9a-fk-or]/gi, '').trim();
       if (msg) this._discord('chat', { player: m[1], message: msg.slice(0, 1500), server: this.label(this._need(id)) });
-    } else if ((m = /\]: ([A-Za-z0-9_.]{2,16}) (left the game|lost connection)/.exec(line))) {
+    } else if ((m = /\]: (?:System chat: )?([A-Za-z0-9_.]{2,16}) (left the game|lost connection)/.exec(line))) {
       const set = this.players.get(id);
       const told = this.joinTold.get(id);
       if (told) told.delete(m[1]);
@@ -177,6 +191,7 @@ class Extras {
 
   async _worldFolders(id) {
     const dir = this.m.dirOf(id);
+    if (this._need(id).type === 'bedrock') return fs.existsSync(path.join(dir, 'worlds')) ? ['worlds'] : [];
     const props = Object.fromEntries(await sd.readProperties(dir).catch(() => []));
     const level = props['level-name'] || 'world';
     const out = [];
@@ -210,6 +225,7 @@ class Extras {
     const log = (msg) => this.m._log(id, '[manager] ' + msg);
     const running = this.m.procs.has(id) && this.m.statusOf(id) === 'running';
     const dir = this.m.dirOf(id);
+    let staged = null;
     try {
       let rels;
       if (kind === 'full') rels = (await fsp.readdir(dir)).filter((n) => !FULL_SKIP.test(n));
@@ -217,7 +233,10 @@ class Extras {
         rels = await this._worldFolders(id);
         if (!rels.length) throw new Error('ワールドがまだありません(一度起動するとできます)');
       }
-      if (running) {
+      if (running && e.type === 'bedrock') {
+        staged = path.join(this.backupDir(id), '.tmp');
+        await this._stageBedrockWorld(id, dir, staged);
+      } else if (running) {
         this.m.command(id, 'save-off');
         const saved = this._waitLog(id, /Saved the game|All dimensions are saved|ThreadedAnvilChunkStorage.*saved|Saving the game|save complete/i, 30000);
         this.m.command(id, 'save-all flush');
@@ -225,7 +244,10 @@ class Extras {
         await new Promise((r) => setTimeout(r, 1500));
       }
       log(`バックアップを作っています (${kind === 'full' ? 'サーバー全体' : 'ワールド'})...`);
-      const files = await collect(dir, rels, (rel) => /(^|\/)session\.lock$/.test(rel) || (kind === 'full' && FULL_SKIP.test(rel)));
+      const skip = (rel) => /(^|\/)session\.lock$/.test(rel) || (kind === 'full' && FULL_SKIP.test(rel));
+      const files = staged
+        ? [...await collect(dir, rels.filter((r) => r !== 'worlds'), skip), ...await collect(staged, ['worlds'], () => false)]
+        : await collect(dir, rels, skip);
       const name = `${id}_${stamp()}_${kind}_${reason}.zip`;
       let last = 0;
       const r = await writeZip(path.join(this.backupDir(id), name), files, (d, t) => {
@@ -236,8 +258,45 @@ class Extras {
       this._discord('backup', { server: this.label(e), size: (r.bytes / 1048576).toFixed(1) + ' MB' });
       return name;
     } finally {
-      if (running && this.m.procs.has(id)) { try { this.m.command(id, 'save-on'); } catch { /* */ } }
+      if (running && this.m.procs.has(id)) { try { this.m.command(id, e.type === 'bedrock' ? 'save resume' : 'save-on'); } catch { /* */ } }
+      if (staged) await fsp.rm(staged, { recursive: true, force: true }).catch(() => {});
       this.backingUp.delete(id);
+    }
+  }
+
+  /**
+   * 動いている統合版サーバーのワールドを、公式の手順で安全に写す。
+   * save hold → save query が出すファイルの一覧と長さのぶんだけコピーする(そのあと save resume)
+   */
+  async _stageBedrockWorld(id, dir, staged) {
+    await fsp.rm(staged, { recursive: true, force: true });
+    let ready = false;
+    let list = null;
+    const on = (lid, line) => {
+      if (lid !== id || list) return;
+      if (ready) list = line;
+      else if (/Files are now ready to be copied/.test(line)) ready = true;
+    };
+    this.m.on('log', on);
+    try {
+      this.m.command(id, 'save hold');
+      for (let i = 0; i < 30 && !list; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        if (!ready) this.m.command(id, 'save query');
+      }
+    } finally {
+      this.m.off('log', on);
+    }
+    const files = (list || '').split(', ').map((s) => /^(.+):(\d+)$/.exec(s.trim())).filter(Boolean);
+    if (!files.length) throw new Error('ワールドの保存が終わらなかったので、バックアップできませんでした。サーバーを止めてからもう一度試してください');
+    const from = path.join(dir, 'worlds');
+    const to = path.join(staged, 'worlds');
+    for (const [, rel, size] of files) {
+      const dest = path.resolve(to, rel);
+      if (!dest.startsWith(to + path.sep)) continue;
+      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      await fsp.copyFile(path.join(from, rel), dest);
+      await fsp.truncate(dest, Number(size));
     }
   }
 
@@ -446,6 +505,10 @@ class Extras {
         const inst = e.type === 'neoforge' ? await providers.neoforgeInstaller(e.mcVersion) : await providers.forgeInstaller(e.mcVersion);
         return { current: e.loaderVersion || '?', latest: inst.loader, available: inst.loader !== e.loaderVersion && !e.modpack, note: e.modpack ? 'modpackのサーバーは、MODとの相性があるのでローダーを自動では上げません' : '' };
       }
+      if (e.type === 'bedrock') {
+        const v = await bedrock.latest();
+        return { current: e.mcVersion, latest: v.version, available: v.version !== e.mcVersion };
+      }
       if (e.type === 'vanilla') return { current: e.mcVersion, latest: e.mcVersion, available: false, note: 'Vanillaは同じバージョンのまま更新はありません' };
       return { current: e.mcVersion, latest: '-', available: false, note: 'Spigotはサーバーを作り直すと最新になります' };
     } catch (err) {
@@ -465,6 +528,13 @@ class Extras {
       await download(v.url, path.join(dir, 'velocity.jar'), prog('Velocity'), { sha256: v.sha256 });
       e.version = v.version;
       e.build = v.build;
+    } else if (e.type === 'bedrock') {
+      const v = await bedrock.latest();
+      // 新しい版で開いたワールドは前の版に戻せないので、先にバックアップする
+      if ((await this._worldFolders(id)).length) await this.backup(id, { reason: 'auto' });
+      this.m._task(`統合版サーバー ${v.version} をダウンロード中...`);
+      await bedrock.install(dir, v, { onDownload: prog('統合版サーバー'), onTask: (t) => this.m._task(t) });
+      e.mcVersion = v.version;
     } else if (e.type === 'paper') {
       const p = await providers.paperBuild(e.mcVersion);
       this.m._task(`Paper ${e.mcVersion} build ${p.build} をダウンロード中...`);
@@ -503,6 +573,8 @@ class Extras {
     name = String(name || '').trim().toLowerCase();
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new Error('サーバー名は半角の英小文字・数字・「-」「_」で32文字までにしてください');
     if (name === PROXY_ID || this.m.entry(name)) throw new Error(`「${name}」はすでに使われています`);
+    const isBedrock = src.type === 'bedrock';
+    if (isBedrock && withWorld && this.m.procs.has(id)) throw new Error('ワールドもコピーするときは、先にサーバーを止めてください');
     const srcDir = this.m.dirOf(id);
     const destDir = this.m.dirOf(name);
     const worlds = withWorld ? [] : await this._worldFolders(id);
@@ -522,9 +594,15 @@ class Extras {
     entry.displayName = String(displayName || '').trim().slice(0, 40) || undefined;
     delete entry.isHub;
     delete entry.schedules;
-    entry.port = this.m._nextPort(!!entry.standalone);
+    delete entry.bedrockPort;
+    entry.port = isBedrock ? this.m.nextBedrockPort() : this.m._nextPort(!!entry.standalone);
     this.cfg.servers.push(entry);
-    await sd.writeProperties(destDir, { 'server-port': entry.port });
+    await sd.writeProperties(destDir, { 'server-port': entry.port, ...(isBedrock ? { 'server-name': entry.displayName || name } : {}) }, isBedrock);
+    // Geyserも、元のサーバーと同じポートだと一緒に動かせない
+    if (src.bedrockPort) {
+      entry.bedrockPort = this.m.nextBedrockPort();
+      await bedrock.writeGeyserConfig(destDir, entry, entry.bedrockPort);
+    }
     this.m._markProxyDirty();
     this.m._save();
     await this.m.writeVelocityConfig();

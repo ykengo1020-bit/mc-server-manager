@@ -24,7 +24,12 @@ class Zip {
   _read(pos, len) {
     if (this.buf) return this.buf.subarray(pos, pos + len);
     const b = Buffer.alloc(len);
-    fs.readSync(this.fd, b, 0, len, pos);
+    // 1回で全部読めないことがあるので、足りなければ続きを読む
+    for (let got = 0; got < len;) {
+      const n = fs.readSync(this.fd, b, got, len - got, pos + got);
+      if (!n) break;
+      got += n;
+    }
     return b;
   }
 

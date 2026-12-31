@@ -347,14 +347,19 @@ function renderGeyserCard(e) {
     return box;
   }
   const status = h('div', { class: 'hint' }, '確認中…');
+  const install = () => runTask('Geyser を入れています', () => api.installGeyser(e.id)).then(async () => { await checkFirewall(); renderMain(); });
   box.append(h('p', { class: 'desc' }, 'スマホ・Switch・Xbox・PS などの統合版(Bedrock)からも入れるようにします。Geyser と Floodgate(統合版の人はJava版アカウントなしで入れる)を入れます。'), status);
   api.geyserStatus(e.id).then((s) => {
-    const addr = addressesFor(s.bedrockPort).map((a) => a.split(':')[0]);
-    status.replaceChildren(...(s.installed
-      ? [h('div', { class: 'ok-text' }, ic('check', 13), ` 入っています (${s.geyser})`),
-        h('div', {}, '統合版の「サーバー」→「サーバーを追加」で、アドレス ', ...addr.map((a) => [h('code', {}, a), ' ']), ' ポート ', h('code', {}, String(s.bedrockPort)), ' を入れてください。'),
-        h('div', {}, 'LANの外から入るには、アプリの設定で「LAN接続を許可する」をもう一度押して UDP のポートも開けてください。')]
-      : [h('button', { class: 'btn primary', onclick: () => runTask('Geyser を入れています', () => api.installGeyser(e.id)).then(() => renderMain()) }, ic('download', 14), 'Geyser と Floodgate を入れる')]));
+    if (!s.installed) return status.replaceChildren(h('button', { class: 'btn primary', onclick: install }, ic('download', 14), 'Geyser と Floodgate を入れる'));
+    const port = h('input', { type: 'number', min: 1024, max: 65535, value: s.bedrockPort, style: 'max-width:130px' });
+    status.replaceChildren(
+      h('div', { class: 'ok-text' }, ic('check', 13), ` 入っています (${s.geyser})`),
+      h('div', {}, '統合版の「サーバー」→「サーバーを追加」で、アドレス ', ...bedrockAddrs(), ' ポート ', h('code', {}, String(s.bedrockPort)), ' を入れてください。'),
+      h('div', {}, 'ほかの機械から入れないときは、アプリの設定で「LAN接続を許可する」を押してください。家の外から入るには、ルーターでこのポートの TCP と UDP の両方を開けてください。'),
+      h('div', {}, '統合版のアプリが新しくなって入れなくなったら、「Geyserを最新にする」を押してください。'),
+      h('div', { class: 'row-btns', style: 'margin-top:10px' }, port,
+        h('button', { class: 'btn small', onclick: () => act(async () => { await api.setBedrockPort(e.id, Number(port.value)); await checkFirewall(); }, '統合版用のポートを変えました。次の起動から反映されます') }, ic('check', 13), 'ポートを保存'),
+        h('button', { class: 'btn small', onclick: install }, ic('download', 13), 'Geyserを最新にする')));
   }).catch((err) => status.replaceChildren(cleanError(err)));
   return box;
 }

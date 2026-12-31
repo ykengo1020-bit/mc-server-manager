@@ -15,13 +15,15 @@ const sd = require('./serverdata');
 const { AddonManager } = require('./addons');
 const modpack = require('./modpack');
 const launchers = require('./launchers');
+const worldgen = require('./worldgen');
+const bedrock = require('./bedrock');
 const { diagnose } = require('./diagnose');
 
 const PROXY_ID = 'proxy';
 const FIRST_PORT = 30001;
 const FIRST_STANDALONE_PORT = 25566;
 // プロキシ(Velocity)の転送に対応していないので、ハブを通さず直接つなぐ種類
-const STANDALONE_TYPES = ['vanilla', 'spigot'];
+const STANDALONE_TYPES = ['vanilla', 'spigot', 'bedrock'];
 const MAX_LOG = 2000;
 const FIRST_RUN_TIMEOUT = 10 * 60 * 1000;
 const PACK_FIRST_RUN_TIMEOUT = 20 * 60 * 1000;
@@ -206,7 +208,7 @@ class Manager extends EventEmitter {
   async getProperties(id) {
     const e = this._need(id);
     if (id === PROXY_ID) throw new Error('プロキシには server.properties がありません');
-    return { entries: await sd.readProperties(this.dirOf(id)), locked: this.lockedProps(e) };
+    return { entries: await sd.readProperties(this.dirOf(id), e.type === 'bedrock'), locked: this.lockedProps(e) };
   }
 
   async setProperties(id, values) {
@@ -217,7 +219,7 @@ class Manager extends EventEmitter {
       values['server-port'] = e.port;
       if (!e.standalone) this._markProxyDirty();
     }
-    await sd.writeProperties(this.dirOf(id), values);
+    await sd.writeProperties(this.dirOf(id), values, e.type === 'bedrock');
     this._save();
   }
 
@@ -229,7 +231,8 @@ class Manager extends EventEmitter {
 
   /** 同じポートを使っているほかのサーバー */
   portUsers(port, exceptId) {
-    return [this.cfg.proxy, ...this.cfg.servers].filter((s) => s && s.id !== exceptId && s.port === port);
+    // 統合版用のポート(Geyser)も、同じ番号だとぶつかる
+    return [this.cfg.proxy, ...this.cfg.servers].filter((s) => s && s.id !== exceptId && (s.port === port || s.bedrockPort === port));
   }
 
   /** ポート番号を変える。同じポートのサーバーがあっても保存はする(同時には起動できない) */
@@ -239,7 +242,7 @@ class Manager extends EventEmitter {
     if (port === e.port) return { shared: [] };
     e.port = port;
     if (id !== PROXY_ID) {
-      await sd.writeProperties(this.dirOf(id), { 'server-port': port });
+      await sd.writeProperties(this.dirOf(id), { 'server-port': port }, e.type === 'bedrock');
       if (!e.standalone) this._markProxyDirty();
     }
     this._save();
@@ -249,15 +252,26 @@ class Manager extends EventEmitter {
 
   // ---------- プレイヤー ----------
 
-  getPlayers(id) {
-    this._need(id);
+  async getPlayers(id) {
+    const e = this._need(id);
+    if (e.type === 'bedrock') {
+      const props = Object.fromEntries(await sd.readProperties(this.dirOf(id), true));
+      return bedrock.readPlayers(this.dirOf(id), props['allow-list'] === 'true', e.knownPlayers);
+    }
     return sd.readPlayers(this.dirOf(id));
   }
 
   async editPlayer(id, list, action, value, reason) {
-    this._need(id);
+    const e = this._need(id);
     value = String(value || '').trim();
     if (!value) throw new Error('名前(またはIP)を入力してください');
+    if (e.type === 'bedrock') {
+      if (!['whitelist', 'ops'].includes(list)) throw new Error('統合版サーバーにはBANの機能がありません。ホワイトリストを使ってください');
+      bedrock.checkName(value);
+      await bedrock.editPlayerFile(this.dirOf(id), list, action, value, e.knownPlayers);
+      if (this.statusOf(id) === 'running') this.command(id, list === 'whitelist' ? 'allowlist reload' : 'permission reload');
+      return;
+    }
     const def = sd.LISTS[list];
     if (!def) throw new Error('不明な一覧です');
     if (this.statusOf(id) === 'running') {
@@ -272,7 +286,12 @@ class Manager extends EventEmitter {
   }
 
   async setWhitelist(id, on) {
-    this._need(id);
+    const e = this._need(id);
+    if (e.type === 'bedrock') {
+      await sd.writeProperties(this.dirOf(id), { 'allow-list': on ? 'true' : 'false' }, true);
+      if (this.statusOf(id) === 'running') this.command(id, on ? 'allowlist on' : 'allowlist off');
+      return;
+    }
     await sd.writeProperties(this.dirOf(id), { 'white-list': on ? 'true' : 'false', 'enforce-whitelist': on ? 'true' : 'false' });
     if (this.statusOf(id) === 'running') this.command(id, on ? 'whitelist on' : 'whitelist off');
   }
@@ -386,7 +405,8 @@ class Manager extends EventEmitter {
     const ads = [];
     if (this.cfg.proxy && this.statusOf(PROXY_ID) === 'running') ads.push(`[MOTD]Shardhub (${os.hostname()})[/MOTD][AD]${this.cfg.proxy.port}[/AD]`);
     for (const s of this.cfg.servers) {
-      if (s.standalone && this.statusOf(s.id) === 'running') ads.push(`[MOTD]${s.displayName || s.name}[/MOTD][AD]${s.port}[/AD]`);
+      // 統合版サーバーは、Java版の「LAN」欄には出さない(入れないため)
+      if (s.standalone && s.type !== 'bedrock' && this.statusOf(s.id) === 'running') ads.push(`[MOTD]${s.displayName || s.name}[/MOTD][AD]${s.port}[/AD]`);
     }
     this.lanAds = ads.map((a) => Buffer.from(a));
     if (ads.length && !this.lanTimer) {
@@ -519,7 +539,8 @@ class Manager extends EventEmitter {
       await this.writeVelocityConfig();
       this._task('✅ サーバーの作成が完了しました');
       const e = this.entry(String(opts.name).trim().toLowerCase());
-      if (standalone && e) this._task(`ℹ Minecraftのマルチプレイで「localhost:${e.port}」(LANの人はこのPCのIPアドレス:${e.port})を追加すると入れます`);
+      if (e && e.type === 'bedrock') this._task(`ℹ 統合版の「サーバー」→「サーバーを追加」で、このPCのIPアドレスとポート ${e.port} を入れると入れます`);
+      else if (standalone && e) this._task(`ℹ Minecraftのマルチプレイで「localhost:${e.port}」(LANの人はこのPCのIPアドレス:${e.port})を追加すると入れます`);
       else if (this.procs.has(PROXY_ID)) this._task('ℹ プロキシを再起動すると、新しいサーバーに移動できるようになります');
     });
   }
@@ -575,25 +596,40 @@ class Manager extends EventEmitter {
     });
   }
 
+  _usedPorts() {
+    return new Set([this.cfg.proxy, ...this.cfg.servers].filter(Boolean).flatMap((s) => [s.port, s.bedrockPort]).filter(Boolean));
+  }
+
+  /** 統合版用の空いているポート(標準は19132) */
+  nextBedrockPort() {
+    const used = this._usedPorts();
+    let p = bedrock.FIRST_BEDROCK_PORT;
+    while (used.has(p)) p++;
+    return p;
+  }
+
   _nextPort(standalone) {
-    const used = new Set([...this.cfg.servers.map((s) => s.port), this.cfg.proxy && this.cfg.proxy.port]);
+    const used = this._usedPorts();
     // ハブがないときは、Minecraftの標準ポート25565から使う
     let p = standalone ? (this.cfg.proxy ? FIRST_STANDALONE_PORT : 25565) : FIRST_PORT;
     while (used.has(p)) p++;
     return p;
   }
 
-  async _createServer({ name, type, mcVersion, memory, minMemory, isHub, standalone, wantLoader, pack, displayName }) {
+  async _createServer({ name, type, mcVersion, memory, minMemory, isHub, standalone, wantLoader, pack, displayName, world }) {
     name = String(name || '').trim().toLowerCase();
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) {
       throw new Error('名前は半角の英小文字・数字・「-」「_」で32文字までにしてください');
     }
     if (name === PROXY_ID || this.entry(name)) throw new Error(`「${name}」という名前はすでに使われています`);
     if (!mcVersion) throw new Error('バージョンを選んでください');
-    if (!['paper', 'fabric', 'forge', 'neoforge', 'vanilla', 'spigot'].includes(type)) throw new Error('未対応の種類です: ' + type);
+    if (!['paper', 'fabric', 'forge', 'neoforge', 'vanilla', 'spigot', 'bedrock'].includes(type)) throw new Error('未対応の種類です: ' + type);
     standalone = !!standalone || STANDALONE_TYPES.includes(type);
     if (standalone && isHub) throw new Error('ハブには Paper を使ってください');
     if (pack && !['fabric', 'forge', 'neoforge'].includes(type)) throw new Error('modpackは Fabric / Forge / NeoForge のみ対応しています');
+
+    if (world) worldgen.clean(world, type, mcVersion); // ダウンロードの前に確かめる
+    if (type === 'bedrock') return this._createBedrock({ name, displayName, world });
 
     const dir = this.dirOf(name);
     const entry = {
@@ -631,9 +667,13 @@ class Manager extends EventEmitter {
       await cfgFiles.setProperties(
         path.join(dir, 'server.properties'),
         standalone
-          ? { 'online-mode': 'true', ...defaults, 'server-port': entry.port, 'server-ip': '' }
-          : { ...defaults, 'server-port': entry.port, 'server-ip': '127.0.0.1', 'online-mode': 'false', 'enforce-secure-profile': 'false' }
+          // 新しいMinecraftは最初からホワイトリストがオンで、だれも入れないので、オフから始める
+          ? { 'online-mode': 'true', 'white-list': 'false', ...defaults, 'server-port': entry.port, 'server-ip': '' }
+          : { 'white-list': 'false', ...defaults, 'server-port': entry.port, 'server-ip': '127.0.0.1', 'online-mode': 'false', 'enforce-secure-profile': 'false' }
       );
+
+      // ハブ用のサーバーは作る途中で1回起動するので、ワールドの設定はその前に書く
+      if (world) await worldgen.apply({ dir, type, version: mcVersion, world });
 
       const opt = { pack: !!pack };
       if (type === 'paper') await this._setupPaper(entry, dir);
@@ -649,6 +689,35 @@ class Manager extends EventEmitter {
       this._save();
     } catch (e) {
       if (this.procs.has(name)) this.procs.get(name).kill();
+      this.cfg.servers = this.cfg.servers.filter((s) => s.id !== name);
+      this._save();
+      await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+      throw e;
+    }
+  }
+
+  /** 統合版(Bedrock)の公式サーバー。Javaは使わない */
+  async _createBedrock({ name, displayName, world }) {
+    const dir = this.dirOf(name);
+    this._task('統合版サーバーの最新版を確認中...');
+    const v = await bedrock.latest();
+    const entry = { id: name, name, type: 'bedrock', mcVersion: v.version, port: this.nextBedrockPort(), isHub: false, standalone: true };
+    if (displayName && String(displayName).trim()) entry.displayName = String(displayName).trim().slice(0, 40);
+    this.cfg.servers.push(entry);
+    this.busyTarget = entry.id;
+    try {
+      this._task(`統合版サーバー ${v.version} をダウンロード中...`);
+      await bedrock.install(dir, v, { onDownload: this._progress('統合版サーバー'), onTask: (t) => this._task(t) });
+      await sd.writeProperties(dir, {
+        'server-name': entry.displayName || name,
+        'server-port': entry.port,
+        // 公式の初期値は「一覧の人だけ入れる」。ほかの種類と同じく、最初はだれでも入れるようにする
+        'allow-list': 'false',
+        'level-name': 'world',
+      }, true);
+      if (world) await worldgen.apply({ dir, type: 'bedrock', version: v.version, world });
+      this._save();
+    } catch (e) {
       this.cfg.servers = this.cfg.servers.filter((s) => s.id !== name);
       this._save();
       await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -982,8 +1051,9 @@ class Manager extends EventEmitter {
     const dir = this.dirOf(id);
     const isProxy = id === PROXY_ID;
     // 同じポートのサーバーが動いていたら起動しない
-    const clash = this.portUsers(e.port, id).find((s) => this.procs.has(s.id));
-    if (clash) throw new Error(`ポート ${e.port} は「${clash.displayName || clash.name || 'プロキシ'}」が使っています。そちらを止めるか、設定でポートを変えてください`);
+    const clashPort = [e.port, e.bedrockPort].filter(Boolean).find((p) => this.portUsers(p, id).some((s) => this.procs.has(s.id)));
+    const clash = clashPort && this.portUsers(clashPort, id).find((s) => this.procs.has(s.id));
+    if (clash) throw new Error(`ポート ${clashPort} は「${clash.displayName || clash.name || 'プロキシ'}」が使っています。そちらを止めるか、設定でポートを変えてください`);
 
     if (isProxy) {
       await this.writeVelocityConfig();
@@ -1003,8 +1073,9 @@ class Manager extends EventEmitter {
     }
 
     this._setStatus(id, 'starting');
+    const isBedrock = e.type === 'bedrock';
     let javaPath;
-    try {
+    if (!isBedrock) try {
       javaPath = await ensureJava(e.java || 21, this.runtimesDir, (m) => this._log(id, '[manager] ' + m));
     } catch (err) {
       this._log(id, '[manager] Javaの準備に失敗: ' + err.message);
@@ -1012,7 +1083,7 @@ class Manager extends EventEmitter {
       throw err;
     }
 
-    const minMem = Math.max(256, Math.min(e.minMemory || e.memory, e.memory));
+    const minMem = Math.max(256, Math.min(e.minMemory || e.memory, e.memory)) || 256;
     const extra = [...splitArgs(this.settings().javaArgs), ...splitArgs(e.javaArgs)];
     const args = [
       `-Xms${minMem}M`,
@@ -1027,8 +1098,10 @@ class Manager extends EventEmitter {
     else args.push('-jar', isProxy ? 'velocity.jar' : e.jar || 'server.jar');
     if (!isProxy) args.push('nogui');
 
-    this._log(id, `[manager] 起動します: java ${args.join(' ')}`);
-    const proc = spawn(javaPath, args, { cwd: dir, windowsHide: true });
+    this._log(id, isBedrock ? `[manager] 起動します: 統合版サーバー ${e.mcVersion}` : `[manager] 起動します: java ${args.join(' ')}`);
+    const proc = isBedrock
+      ? spawn(path.join(dir, bedrock.exeName()), [], { cwd: dir, windowsHide: true, env: { ...process.env, LD_LIBRARY_PATH: '.' } })
+      : spawn(javaPath, args, { cwd: dir, windowsHide: true });
     this.procs.set(id, proc);
     const runLines = [];
     let everRunning = false;
@@ -1044,7 +1117,8 @@ class Manager extends EventEmitter {
           if (!line.trim()) continue;
           this._log(id, line);
           if (runLines.length < 400) runLines.push(line);
-          if (this.statusOf(id) === 'starting' && /Done \(\d/.test(line)) {
+          if (isBedrock) this._bedrockLine(e, line);
+          if (this.statusOf(id) === 'starting' && (isBedrock ? /\bServer started\.\s*$/ : /Done \(\d/).test(line)) {
             everRunning = true;
             if (e.lastProblems) { delete e.lastProblems; this._save(); }
             this._setStatus(id, 'running');
@@ -1099,6 +1173,14 @@ class Manager extends EventEmitter {
     };
     proc.on('error', (err) => finish('[manager] 起動エラー: ' + err.message, -1));
     proc.on('exit', (code) => finish(`[manager] 終了しました (コード ${code})`, code));
+  }
+
+  /** 入った人の名前とXUIDを覚えておく(オペレーターの設定に使う) */
+  _bedrockLine(e, line) {
+    const p = bedrock.parsePlayer(line);
+    if (!p || !p.joined || !p.xuid || (e.knownPlayers || {})[p.xuid] === p.name) return;
+    e.knownPlayers = { ...e.knownPlayers, [p.xuid]: p.name };
+    this._save();
   }
 
   stop(id) {
@@ -1223,7 +1305,7 @@ class Manager extends EventEmitter {
       if (!!e.standalone === standalone) return;
       if (!standalone) {
         if (!this.cfg.proxy) throw new Error('ハブネットワークがまだありません。先にネットワークを作成してください');
-        if (STANDALONE_TYPES.includes(e.type)) throw new Error(`${e.type === 'vanilla' ? 'Vanilla' : 'Spigot'} はハブの転送に対応していないため、ハブに移動できません(Paper なら移動できます)`);
+        if (STANDALONE_TYPES.includes(e.type)) throw new Error(`${{ vanilla: 'Vanilla', spigot: 'Spigot', bedrock: '統合版サーバー' }[e.type]} はハブの転送に対応していないため、ハブに移動できません(Paper なら移動できます)`);
       }
       const label = e.displayName || e.name;
       this.busyTarget = id;

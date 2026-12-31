@@ -1,7 +1,9 @@
-/* global api, svgIcon, TYPE_INFO, PROP_GROUPS, PROP_META */
+/* global api, svgIcon, TYPE_INFO, PROP_GROUPS, PROP_META, BEDROCK_META */
 const PROXY_ID = 'proxy';
 const STATUS_LABEL = { stopped: '停止中', starting: '起動中…', running: '稼働中', stopping: '停止処理中…' };
 const MOD_TYPES = ['fabric', 'forge', 'neoforge'];
+/** ハブの転送に対応していない種類(単体だけ) */
+const SOLO_TYPES = ['vanilla', 'spigot', 'bedrock'];
 const PLUGIN_TYPES = ['paper', 'spigot', 'velocity'];
 
 const ui = {
@@ -110,6 +112,11 @@ function addressesFor(port) {
   return [`localhost:${port}`, ...ui.info.addresses.map((a) => `${a}:${port}`)];
 }
 
+/** 統合版は、アドレスとポートを別の欄に入れる */
+function bedrockAddrs() {
+  return addressesFor(0).map((a) => [h('code', {}, a.replace(/:0$/, '')), ' ']);
+}
+
 function switchEl(on, onchange, disabled) {
   const input = h('input', { type: 'checkbox', checked: on, disabled });
   input.addEventListener('change', () => onchange(input.checked));
@@ -165,6 +172,7 @@ function versionPicker({ type, onChange } = {}) {
   let versions = [];
   let selected = null;
   let filterGroup = 'all';
+  let curType = type;
   let kb = -1;
   const vMain = h('div', { class: 'v-main' }, '読み込み中…');
   const vSub = h('div', { class: 'v-sub' });
@@ -182,7 +190,7 @@ function versionPicker({ type, onChange } = {}) {
   const setSelected = (v) => {
     selected = v;
     vMain.textContent = v;
-    vSub.replaceChildren(...[v === versions[0] ? h('span', { class: 'badge green' }, '最新') : null, h('span', {}, `Java ${requiredJava(v)}`)].filter(Boolean));
+    vSub.replaceChildren(...[v === versions[0] ? h('span', { class: 'badge green' }, '最新') : null, curType === 'bedrock' ? null : h('span', {}, `Java ${requiredJava(v)}`)].filter(Boolean));
     if (onChange) onChange(v);
   };
   const renderChips = () => {
@@ -202,7 +210,7 @@ function versionPicker({ type, onChange } = {}) {
         h('span', { class: 'check' }, v === selected ? ic('check', 14) : null),
         h('span', { class: 'num' }, v),
         v === versions[0] ? h('span', { class: 'badge green' }, '最新') : null,
-        h('span', { class: 'java' }, `Java ${requiredJava(v)}`)));
+        curType === 'bedrock' ? null : h('span', { class: 'java' }, `Java ${requiredJava(v)}`)));
     });
     list.replaceChildren(...out);
     const k = list.querySelector('.kb');
@@ -231,6 +239,7 @@ function versionPicker({ type, onChange } = {}) {
     else if (ev.key === 'Escape') { close(); ev.stopPropagation(); }
   });
   const load = async (t) => {
+    curType = t;
     trigger.disabled = true;
     vMain.textContent = '読み込み中…';
     vSub.replaceChildren(h('span', { class: 'spinner sm' }), 'バージョン一覧を取得しています');
@@ -257,6 +266,7 @@ const TYPE_DEFS = [
   { id: 'paper', desc: 'プラグイン用の定番。軽くて安定', group: 'plugin' },
   { id: 'spigot', desc: 'プラグイン用。BuildToolsで自動ビルド(5〜15分)。単体のみ', group: 'plugin' },
   { id: 'vanilla', desc: 'MODもプラグインもない公式サーバー。単体のみ', group: 'plain' },
+  { id: 'bedrock', desc: 'スマホ・Switch・Xboxなどの統合版だけで遊ぶ公式サーバー。単体のみ', group: 'plain' },
   { id: 'fabric', desc: '軽量なMODサーバー', group: 'mod' },
   { id: 'forge', desc: '定番のMODサーバー。1.20.1などの大型MODパック向け', group: 'mod' },
   { id: 'neoforge', desc: '新しいMODサーバー。1.21以降のMODの主流', group: 'mod' },
@@ -445,6 +455,7 @@ function softRender() {
 
 function tabsFor(e) {
   if (e.id === PROXY_ID) return [['console', 'コンソール', 'terminal'], ['stats', '状況', 'activity'], ['addons', 'プラグイン', 'package'], ['files', 'ファイル', 'folder'], ['settings', '設定', 'settings']];
+  if (e.type === 'bedrock') return [['console', 'コンソール', 'terminal'], ['stats', '状況', 'activity'], ['props', 'プロパティ', 'sliders'], ['players', 'プレイヤー', 'users'], ['files', 'ファイル', 'folder'], ['backups', 'バックアップ', 'archive'], ['schedule', 'スケジュール', 'clock'], ['settings', '設定', 'settings']];
   const tabs = [['console', 'コンソール', 'terminal'], ['stats', '状況', 'activity'], ['props', 'プロパティ', 'sliders'], ['players', 'プレイヤー', 'users']];
   if (PLUGIN_TYPES.includes(e.type)) tabs.push(['addons', 'アドオン', 'package']);
   if (['paper', 'spigot'].includes(e.type)) tabs.push(['actions', 'NPC', 'sparkles']);
@@ -488,8 +499,7 @@ function renderHeader(e) {
     : [
         h('span', {}, typeLogo(e.type, 14), `${typeInfo(e.type).label} ${e.mcVersion}${e.loaderVersion ? ` · ${e.loaderVersion}` : ''}`),
         h('span', {}, ic('plug', 14), `${e.standalone ? '公開' : '内部'}ポート ${e.port}`),
-        h('span', {}, ic('memory', 14), gb(e.memory)),
-        h('span', {}, ic('coffee', 14), `Java ${e.java}`),
+        ...(e.type === 'bedrock' ? [] : [h('span', {}, ic('memory', 14), gb(e.memory)), h('span', {}, ic('coffee', 14), `Java ${e.java}`)]),
       ];
   return h('div', { class: 'header' },
     h('div', { class: 'head-avatar', title: 'クリックでアイコンを変える', onclick: () => openIconMaker(e) }, serverAvatar(e, 60), h('span', { class: 'edit' }, ic('image', 14))),
@@ -517,14 +527,16 @@ function renderPortCard(e) {
   checkShared();
   const desc = isProxy
     ? 'みんなが入るときのポートです。Minecraftの標準は 25565 で、この番号なら「アドレス」だけで入れます。'
-    : e.standalone
+    : e.type === 'bedrock'
+      ? '統合版から入るときのポートです。標準は 19132 です。'
+      : e.standalone
       ? 'このサーバーに直接入るときのポートです。25565 にすると、ポート番号を書かずにアドレスだけで入れます。'
       : 'ハブ(プロキシ)からつなぐための、このPCの中だけのポートです。ふつうは変える必要はありません。';
   return h('div', { class: 'card' },
     h('h3', {}, ic('plug', 16), 'ポート'),
     h('p', { class: 'desc' }, desc),
     h('div', { class: 'row-btns' }, input,
-      ...(isProxy || e.standalone ? [h('button', { class: 'btn small', onclick: () => { input.value = 25565; checkShared(); } }, '25565 にする')] : []),
+      ...(isProxy || e.standalone ? [h('button', { class: 'btn small', onclick: () => { input.value = e.type === 'bedrock' ? 19132 : 25565; checkShared(); } }, e.type === 'bedrock' ? '19132 にする' : '25565 にする')] : []),
       h('button', { class: 'btn primary', onclick: async () => {
         try {
           const r = await api.setPort(e.id, Number(input.value));
@@ -619,6 +631,8 @@ function renderBanners(e) {
   }
   if (isProxy) {
     out.push(banner('tip:proxyAddr', 'info', ic('globe', 15), '接続アドレス ', addressesFor(e.port).map((a) => [h('code', {}, a), ' ']), '　ゲーム内で ', h('code', {}, '/server 名前'), ' で移動'));
+  } else if (e.type === 'bedrock') {
+    out.push(banner(`tip:bedrock:${e.id}`, 'info', ic('phone', 15), '統合版の「サーバー」→「サーバーを追加」で入ります。アドレス ', ...bedrockAddrs(), ' ポート ', h('code', {}, String(e.port))));
   } else if (e.standalone) {
     out.push(banner(`tip:direct:${e.id}`, 'info', ic('plug', 15), '直接つなぐ単体サーバー。接続アドレス ', addressesFor(e.port).map((a) => [h('code', {}, a), ' ']),
       e.publicAddress ? [h('span', {}, ' 外から '), h('code', {}, e.publicAddress)] : null));
@@ -641,7 +655,7 @@ function gridSummary() {
   return h('div', { id: 'grid-summary', class: 'summary' },
     h('div', { class: 'stat' }, h('div', { class: 'n' }, String(all.length)), h('div', { class: 'l' }, 'サーバー')),
     h('div', { class: 'stat' }, h('div', { class: 'n green' }, String(running)), h('div', { class: 'l' }, '稼働中')),
-    h('div', { class: 'stat' }, h('div', { class: 'n' }, gb(all.filter((e) => e.status !== 'stopped').reduce((s, e) => s + e.memory, 0))), h('div', { class: 'l' }, '使用メモリ(割当)')));
+    h('div', { class: 'stat' }, h('div', { class: 'n' }, gb(all.filter((e) => e.status !== 'stopped').reduce((s, e) => s + (e.memory || 0), 0))), h('div', { class: 'l' }, '使用メモリ(割当)')));
 }
 
 function serverCard(e) {
@@ -657,7 +671,7 @@ function serverCard(e) {
     h('div', { class: 'sc-info' },
       h('div', {}, ic('hash', 13), e.id === PROXY_ID ? `Velocity ${e.version || ''}` : `Minecraft ${e.mcVersion}`),
       h('div', {}, ic('plug', 13), addr),
-      h('div', {}, ic('memory', 13), gb(e.memory))),
+      e.type === 'bedrock' ? null : h('div', {}, ic('memory', 13), gb(e.memory))),
     e.status === 'running' ? liveChips(e) : null,
     h('div', { class: 'sc-foot' },
       failed
@@ -813,7 +827,7 @@ function renderProps(e) {
     // 書かれていない項目・「null」になっている項目は、Minecraftの既定値で表示する
     const written = new Map(data.entries.filter(([, v]) => v !== 'null' && v !== 'undefined'));
     const defaulted = new Set();
-    for (const [k, v] of Object.entries(PROP_DEFAULTS)) if (!written.has(k)) { written.set(k, v); defaulted.add(k); }
+    if (e.type !== 'bedrock') for (const [k, v] of Object.entries(PROP_DEFAULTS)) if (!written.has(k)) { written.set(k, v); defaulted.add(k); }
     data.entries = [...written.entries()];
     const original = Object.fromEntries(data.entries.map(([k, v]) => [k, defaulted.has(k) ? null : v]));
     const changes = {};
@@ -836,7 +850,7 @@ function renderProps(e) {
     const set = (k, v) => { if (String(v) === (original[k] ?? (defaulted.has(k) ? PROP_DEFAULTS[k] : null))) delete changes[k]; else changes[k] = String(v); updateBar(); };
 
     const field = (k, v) => {
-      const m = PROP_META[k] || { g: 'other', label: k, type: /^(true|false)$/.test(v) ? 'bool' : /^-?\d+$/.test(v) ? 'number' : 'text' };
+      const m = (e.type === 'bedrock' && BEDROCK_META[k]) || PROP_META[k] || { g: 'other', label: k, type: /^(true|false)$/.test(v) ? 'bool' : /^-?\d+$/.test(v) ? 'number' : 'text' };
       const locked = data.locked.includes(k);
       let control;
       if (m.type === 'bool') control = switchEl(v === 'true', (on) => set(k, on ? 'true' : 'false'), locked);
@@ -854,9 +868,10 @@ function renderProps(e) {
     };
 
     const groups = PROP_GROUPS.map((g) => {
-      const items = data.entries.filter(([k]) => ((PROP_META[k] && PROP_META[k].g) || 'other') === g.id);
+      const items = data.entries.filter(([k]) => (((e.type === 'bedrock' && BEDROCK_META[k]) || PROP_META[k] || {}).g || 'other') === g.id);
       if (!items.length) return null;
-      items.sort(([a], [b]) => Object.keys(PROP_META).indexOf(a) - Object.keys(PROP_META).indexOf(b));
+      const order = Object.keys(e.type === 'bedrock' ? { ...BEDROCK_META, ...PROP_META } : PROP_META);
+      items.sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
       return h('div', { class: 'card prop-group' }, h('h3', {}, g.label), items.map(([k, v]) => field(k, v)));
     });
     const search = h('input', { type: 'text', placeholder: '設定を検索 (例: 難易度, pvp)', oninput: () => {
@@ -909,12 +924,13 @@ function renderPlayers(e) {
         switchEl(p.whitelistEnabled, async (on) => {
           try { await api.setWhitelist(e.id, on); toast(on ? 'ホワイトリストを有効にしました' : 'ホワイトリストを無効にしました'); reload(); } catch (err) { toast(cleanError(err), true); }
         })),
+      p.bedrock ? h('p', { class: 'hint pad' }, ic('info', 13), ' 統合版の名前(ゲーマータグ)を入れてください。オペレーターにできるのは、一度このサーバーに入ったことがある人です。') :
       running ? null : h('p', { class: 'hint pad' }, ic('info', 13), ' サーバーが停止中なので、ファイルを直接書き換えます。名前はMojangのアカウントで確認します。'),
-      h('div', { class: 'p-grid' },
+      h('div', { class: 'p-grid' }, ...[
         p.whitelistEnabled ? section({ list: 'whitelist', title: 'ホワイトリスト', icon: 'listcheck', desc: '入れる人の一覧', items: p.whitelist, placeholder: 'プレイヤー名', rowOf: (i) => ({ name: i.name, uuid: i.uuid }) }) : null,
-        section({ list: 'ops', title: 'オペレーター (OP)', icon: 'star', desc: 'コマンドを使える管理者', items: p.ops, placeholder: 'プレイヤー名', rowOf: (i) => ({ name: i.name, uuid: i.uuid, sub: `権限レベル ${i.level || 4}` }) }),
-        section({ list: 'bans', title: 'BANされたプレイヤー', icon: 'ban', desc: '入れなくした人', items: p.bans, placeholder: 'プレイヤー名', reasonField: true, rowOf: (i) => ({ name: i.name, uuid: i.uuid, sub: i.reason }) }),
-        section({ list: 'ipbans', title: 'BANされたIP', icon: 'shield', desc: 'IPアドレスごと入れなくする', items: p.ipbans, placeholder: 'IPアドレス (またはプレイヤー名)', reasonField: true, rowOf: (i) => ({ name: i.ip, sub: i.reason, isIp: true }) }))].filter(Boolean));
+        section({ list: 'ops', title: 'オペレーター (OP)', icon: 'star', desc: 'コマンドを使える管理者', items: p.ops, placeholder: 'プレイヤー名', rowOf: (i) => ({ name: i.name, uuid: i.uuid, sub: p.bedrock ? null : `権限レベル ${i.level || 4}` }) }),
+        p.bedrock ? null : section({ list: 'bans', title: 'BANされたプレイヤー', icon: 'ban', desc: '入れなくした人', items: p.bans, placeholder: 'プレイヤー名', reasonField: true, rowOf: (i) => ({ name: i.name, uuid: i.uuid, sub: i.reason }) }),
+        p.bedrock ? null : section({ list: 'ipbans', title: 'BANされたIP', icon: 'shield', desc: 'IPアドレスごと入れなくする', items: p.ipbans, placeholder: 'IPアドレス (またはプレイヤー名)', reasonField: true, rowOf: (i) => ({ name: i.ip, sub: i.reason, isIp: true }) })].filter(Boolean))].filter(Boolean));
   };
   reload();
   return box;
@@ -1072,6 +1088,7 @@ function renderAddonBrowse(e, body, word) {
 
 function renderServerSettings(e) {
   const isProxy = e.id === PROXY_ID;
+  const isBedrock = e.type === 'bedrock';
   const mem = memorySlider({ value: e.memory, min: isProxy ? 256 : 512 });
   const minMem = memorySlider({ value: Math.min(e.minMemory || e.memory, e.memory), min: 256 });
   const javaArgs = h('input', { type: 'text', value: e.javaArgs || '', placeholder: '例: -XX:+UseG1GC -XX:MaxGCPauseMillis=200' });
@@ -1103,17 +1120,20 @@ function renderServerSettings(e) {
         } }, ic('check', 14), '名前を変える') : null)) : null,
     renderPortCard(e),
     !isProxy ? renderPublicCard(e) : null,
-    renderGeyserCard(e),
-    renderPerfCard(e),
+    isBedrock ? null : renderGeyserCard(e),
+    isBedrock ? null : renderPerfCard(e),
     MOD_TYPES.includes(e.type) ? h('div', { class: 'card' }, h('h3', {}, ic('share', 16), '友達にMODを渡す'),
       h('p', { class: 'desc' }, '友達がこのサーバーと同じMODをワンクリックで入れられるファイル(Modrinth App・Prism・GDLauncher・CurseForge用)を作って、リンクやDiscordで渡せます。'),
       h('div', { class: 'row-btns' }, h('button', { class: 'btn', onclick: () => openExportPack(e) }, ic('share', 14), '友達にMODを渡す'))) : null,
     !isProxy ? h('div', { class: 'card' }, h('h3', {}, ic('globe', 16), 'ワールド'),
-      h('p', { class: 'desc' }, 'シングルプレイで遊んでいたワールドを、このサーバーに持ってこられます。今のワールドは自動でバックアップします。'),
-      h('div', { class: 'row-btns' }, h('button', { class: 'btn', onclick: () => openWorldImport(e) }, ic('globe', 14), 'シングルのワールドを持ってくる'))) : null,
+      h('p', { class: 'desc' }, 'フラットやシングルバイオームなど、種類や地層を選んで作り直せます。今のワールドは自動でバックアップします。'),
+      isBedrock ? null : h('p', { class: 'desc' }, 'シングルプレイで遊んでいたワールドを、このサーバーに持ってくることもできます。'),
+      h('div', { class: 'row-btns' },
+        h('button', { class: 'btn', onclick: () => openWorldRemake(e) }, ic('layers', 14), 'ワールドを作り直す'),
+        isBedrock ? null : h('button', { class: 'btn', onclick: () => openWorldImport(e) }, ic('globe', 14), 'シングルのワールドを持ってくる'))) : null,
     renderUpdateCard(e),
     !isProxy ? renderCloneCard(e) : null,
-    h('div', { class: 'card' },
+    isBedrock ? null : h('div', { class: 'card' },
       h('h3', {}, ic('memory', 16), 'メモリ・起動オプション'),
       h('p', { class: 'desc' }, 'このサーバーが使うメモリの量です。次の起動から反映されます。'),
       h('div', { class: 'field' }, h('label', {}, '最大メモリ', h('small', {}, '-Xmx')), mem.el),
@@ -1126,11 +1146,11 @@ function renderServerSettings(e) {
         h('div', { class: 'k' }, '種類'), h('div', {}, `${typeInfo(e.type).label} ${e.mcVersion || e.version || ''}${e.loaderVersion ? ` (${e.loaderVersion})` : ''}`),
         e.modpack ? [h('div', { class: 'k' }, 'modpack'), h('div', {}, `${e.modpack.name} ${e.modpack.version || ''}`)] : null,
         !isProxy ? [h('div', { class: 'k' }, '接続方法'), h('div', { class: 'row-inline' }, e.standalone ? '単体 (直接接続)' : 'ハブ経由',
-          !e.isHub && (e.standalone ? hasNetwork() && !['vanilla', 'spigot'].includes(e.type) : true)
+          !e.isHub && (e.standalone ? hasNetwork() && !SOLO_TYPES.includes(e.type) : true)
             ? h('button', { class: 'btn small', onclick: () => confirmMove(e, !e.standalone) }, ic(e.standalone ? 'network' : 'plug', 13), e.standalone ? 'ハブに移動' : '単体に移動') : null)] : null,
         h('div', { class: 'k' }, 'サーバー名 (フォルダ)'), h('div', {}, h('code', {}, e.id)),
         h('div', { class: 'k' }, isProxy || e.standalone ? '公開ポート' : '内部ポート'), h('div', {}, String(e.port)),
-        h('div', { class: 'k' }, 'Java'), h('div', {}, `Java ${e.java} (自動で用意)`),
+        isBedrock ? null : [h('div', { class: 'k' }, 'Java'), h('div', {}, `Java ${e.java} (自動で用意)`)],
         !isProxy && !e.standalone ? [h('div', { class: 'k' }, '移動コマンド'), h('div', {}, h('code', {}, `/server ${e.id}`))] : null),
       h('div', { class: 'row-btns', style: 'margin-top:14px' }, h('button', { class: 'btn small', onclick: () => api.openFolder(e.id) }, ic('folder', 14), 'サーバーのフォルダを開く'))),
   ];
@@ -1604,7 +1624,7 @@ function serverMenu(ev, e) {
       items.push(item('plug', '単体に移動', () => {}, { disabled: true, title: 'ハブはハブのページから動かせません' }));
     } else if (e.standalone) {
       const why = !hasNetwork() ? '先にハブのページでネットワークを作ってください'
-        : ['vanilla', 'spigot'].includes(e.type) ? `${typeInfo(e.type).label} はハブの転送に対応していません` : null;
+        : SOLO_TYPES.includes(e.type) ? `${typeInfo(e.type).label} はハブの転送に対応していません` : null;
       items.push(item('network', 'ハブに移動', () => confirmMove(e, false), { disabled: !!why || busy, hint: why || null }));
     } else {
       items.push(item('plug', '単体に移動', () => confirmMove(e, true), { disabled: busy }));
@@ -1690,6 +1710,7 @@ function modeSwitch(initial, onChange, labels = ['ハブ経由', '単体 (直接
 }
 
 function modeNote(mode, type) {
+  if (type === 'bedrock') return [ic('info', 13), ' 統合版の「サーバー」→「サーバーを追加」から直接入ります(ポート19132〜)。Java版からは入れません。'];
   if (mode === 'standalone') {
     return [ic('info', 13), ` ハブを通さず、このサーバーに直接入ります。Minecraftのマルチプレイで「localhost:ポート」を追加して接続します(ポート${ui.data.proxy ? '25566' : '25565'}〜)。`];
   }
@@ -1759,15 +1780,20 @@ function openAddServer({ standalone } = {}) {
   const names = nameFields();
   const ok = h('button', { class: 'btn primary', disabled: true }, '作成する');
   const note = h('div', { class: 'hint type-note' });
-  const ver = versionPicker({ type: 'paper', onChange: (v) => { ok.disabled = !v; } });
+  let world = null;
+  const ver = versionPicker({ type: 'paper', onChange: (v) => { ok.disabled = !v; if (world) world.update(type.value, v); } });
   const noHub = !hasNetwork();
+  let memBox = null;
+  const eula = h('p', { class: 'hint' }, ic('info', 13), ' Mojang公式の統合版サーバーをダウンロードします。作成すると、', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); api.openUrl('https://www.minecraft.net/eula'); } }, 'Minecraftの使用許諾契約'), ' と ', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); api.openUrl('https://go.microsoft.com/fwlink/?LinkId=521839'); } }, 'プライバシーポリシー'), ' に同意したことになります。');
   const update = () => {
-    const forced = noHub || ['vanilla', 'spigot'].includes(type.value);
+    const forced = noHub || SOLO_TYPES.includes(type.value);
     if (forced && mode.value !== 'standalone') mode.set('standalone', true);
     else if (!forced) mode.set(mode.value, false);
+    if (memBox) memBox.style.display = type.value === 'bedrock' ? 'none' : '';
+    eula.style.display = type.value === 'bedrock' ? '' : 'none';
     note.replaceChildren(...modeNote(mode.value, type.value),
       ...(noHub ? [h('div', { class: 'sub-note' }, 'ハブネットワークがまだないので、単体サーバーになります。')] :
-        ['vanilla', 'spigot'].includes(type.value) ? [h('div', { class: 'sub-note' }, 'この種類はハブの転送に対応していないため、単体サーバーになります。ハブにつなげたいプラグインサーバーは Paper がおすすめです。')] : []));
+        type.value === 'bedrock' ? [] : SOLO_TYPES.includes(type.value) ? [h('div', { class: 'sub-note' }, 'この種類はハブの転送に対応していないため、単体サーバーになります。ハブにつなげたいプラグインサーバーは Paper がおすすめです。')] : []));
   };
   let mode;
   const type = typeCards('paper', (t) => { ver.load(t); update(); });
@@ -1776,14 +1802,17 @@ function openAddServer({ standalone } = {}) {
   });
   update();
   const mem = memoryPair({ max: appSettings().defaultMemory || 4096, min: appSettings().defaultMinMemory || 1024 });
+  world = worldFields({ type: 'paper', version: ver.value || '99', initial: WorldParse.fromProps(appSettings().defaultProps || {}) });
   let close;
   ok.addEventListener('click', () => {
     const v = names.validate();
     if (!v) return;
+    const w = world.validate();
+    if (!w) return;
     const n = v.id;
     close();
     runTask(`サーバー「${v.displayName || n}」を作成中`, async () => {
-      await api.createServer({ name: n, displayName: v.displayName, type: type.value, mcVersion: ver.value, memory: mem.max, minMemory: mem.min, standalone: mode.value === 'standalone' });
+      await api.createServer({ name: n, displayName: v.displayName, type: type.value, mcVersion: ver.value, memory: mem.max, minMemory: mem.min, standalone: mode.value === 'standalone', world: w });
       ui.selected = n;
       ui.view = 'server';
       ui.tab = 'console';
@@ -1793,7 +1822,7 @@ function openAddServer({ standalone } = {}) {
   });
   // 「ほかのページから移す」: ハブ ⇄ 単体
   const toStandalone = standalone;
-  const movable = (ui.data.servers || []).filter((x) => x.id !== PROXY_ID && !x.isHub && (toStandalone ? !x.standalone : x.standalone) && (toStandalone || !['vanilla', 'spigot'].includes(x.type)));
+  const movable = (ui.data.servers || []).filter((x) => x.id !== PROXY_ID && !x.isHub && (toStandalone ? !x.standalone : x.standalone) && (toStandalone || !SOLO_TYPES.includes(x.type)));
   const moveBox = h('div', { class: 'add-move', style: 'display:none' },
     h('p', { class: 'hint' }, toStandalone ? 'ハブにあるサーバーを、直接入る単体サーバーにします。ワールドやMODはそのままです。' : '単体サーバーを、ハブ(/server で移動)につなげます。ワールドやMODはそのままです。'),
     !toStandalone && noHub ? h('div', { class: 'hint' }, ic('info', 13), ' ハブネットワークがまだないので、先にハブを作ってください。') :
@@ -1815,12 +1844,15 @@ function openAddServer({ standalone } = {}) {
   const p2 = h('div', { class: 'field' }, h('label', {}, '種類'), type.el);
   const p3 = h('div', { class: 'field' }, h('label', {}, '接続方法'), mode.el, note);
   const p4 = h('div', { class: 'field' }, h('label', {}, 'バージョン'), ver.el);
-  createParts.push(p1, p2, p3, p4, ...[].concat(mem.el), ok);
+  memBox = h('div', {}, mem.el);
+  update();
+  const p5 = h('div', {}, memBox, eula);
+  const pw = h('div', { class: 'field' }, h('label', {}, 'ワールド'), world.el);
+  createParts.push(p1, p2, p3, p4, pw, p5, ok);
   close = openModal(h('div', { class: 'modal wide scroll' },
     h('h2', {}, ic('plus', 18), 'サーバーを追加'),
     addTabs, moveBox,
-    p1, p2, p3, p4,
-    mem.el,
+    p1, p2, p3, p4, pw, p5,
     h('div', { class: 'footer' },
       h('button', { class: 'btn ghost', style: 'margin-right:auto', onclick: () => { close(); openModpackImport(); } }, ic('package', 14), 'modpack(zip)から作る'),
       h('button', { class: 'btn ghost', onclick: () => { close(); openLauncherImport(); } }, ic('copy', 14), 'ランチャーからコピー'),

@@ -29,17 +29,22 @@ async function download(url, dest, onProgress, { sha1, sha256 } = {}) {
       const tmp = dest + '.part';
       const h1 = sha1 ? crypto.createHash('sha1') : null;
       const h256 = sha256 ? crypto.createHash('sha256') : null;
+      // 配布元が中身の印(Content-MD5)を付けてくれていれば、それでも確かめる
+      const md5 = /^[A-Za-z0-9+/]{22}==$/.test(res.headers.get('content-md5') || '') && !res.headers.get('content-encoding') ? res.headers.get('content-md5') : null;
+      const hMd5 = md5 ? crypto.createHash('md5') : null;
       const src = Readable.fromWeb(res.body);
       src.on('data', (chunk) => {
         got += chunk.length;
         if (h1) h1.update(chunk);
         if (h256) h256.update(chunk);
+        if (hMd5) hMd5.update(chunk);
         if (onProgress) onProgress(got, total);
       });
       await pipeline(src, fs.createWriteStream(tmp));
       if (total && got !== total) throw new Error(`ダウンロードが途中で切れました (${got}/${total} バイト)`);
       if (h1 && h1.digest('hex') !== String(sha1).toLowerCase()) throw new Error('ダウンロードしたファイルが壊れています (sha1が一致しません)');
       if (h256 && h256.digest('hex') !== String(sha256).toLowerCase()) throw new Error('ダウンロードしたファイルが壊れています (sha256が一致しません)');
+      if (hMd5 && hMd5.digest('base64') !== md5) throw new Error('ダウンロードしたファイルが壊れています (md5が一致しません)');
       await fs.promises.rename(tmp, dest);
       return;
     } catch (e) {
