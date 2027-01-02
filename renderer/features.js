@@ -14,6 +14,8 @@ function goServerTab(tab, filter) {
   if (!e) { toast(filter ? 'この機能が使えるサーバーがまだありません' : 'サーバーがまだありません', true); return; }
   ui.view = 'server'; ui.selected = e.id; ui.tab = tab;
   renderSidebar(); renderMain();
+  // ログをまだ読んでいない時は、読んでから出し直す(読まないと、動いていてもコンソールが空のままになる)
+  if (!ui.logs.has(e.id)) loadLogs(e.id).then(() => { if (ui.view === 'server' && ui.selected === e.id && ui.tab === 'console') renderMain(); }).catch(() => {});
 }
 function goSettingsPage(page) {
   ui.view = 'settings'; ui.setPage = page;

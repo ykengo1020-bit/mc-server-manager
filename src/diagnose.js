@@ -48,7 +48,7 @@ function diagnose(lines, entry, ctx = {}) {
     add({ id: 'oom', title: 'メモリが足りません', detail: `最大メモリ(${gb(entry.memory)})を使い切って落ちました。`, fix: up ? `最大メモリを ${gb(to)} に増やすと直る可能性が高いです。` : 'パソコンのメモリいっぱいまで使っています。見える広さを下げて軽くします。', action: up ? fix('memory', `${gb(to)} に増やして起動`, { memory: to }) : fix('light', '軽い設定にして起動') });
   }
   if (/Could not reserve enough space for .*object heap|Initial heap size set to a larger value|insufficient memory for the Java Runtime/.test(text) || (/Invalid maximum heap size/.test(text) && !ctx.hasArgs)) {
-    const fit = ctx.freeMemMB ? Math.max(1024, Math.floor(ctx.freeMemMB * 0.7 / 512) * 512) : 0;
+    const fit = ctx.freeMemMB ? Math.min(8192, Math.max(1024, Math.floor(ctx.freeMemMB * 0.7 / 512) * 512)) : 0;
     const down = fit && fit < entry.memory;
     add({ id: 'heap', title: 'メモリの設定が大きすぎます', detail: `パソコンの空きメモリより大きい値を割り当てようとして、Javaが起動できませんでした${ctx.freeMemMB ? `(今の空き: 約 ${gb(ctx.freeMemMB)})` : ''}。`, fix: down ? `最大メモリを ${gb(fit)} に下げると起動できます。` : '「設定」タブで最大メモリ・最小メモリを減らしてください。', action: down ? fix('memory', `${gb(fit)} に下げて起動`, { memory: fit, minMemory: Math.min(entry.minMemory || 1024, fit) }) : null, more: down ? null : { type: 'memory' } });
   }

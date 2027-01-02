@@ -1339,7 +1339,8 @@ class Manager extends EventEmitter {
     if (this.firstRunIds && this.firstRunIds.has(id)) return;
     if (!(await this._applyConnectionConfig(e, dir))) return;
     this._log(id, `[manager] ${e.standalone ? '単体' : 'ハブ経由'}用の設定を書き込みました。反映するために自動で再起動します`);
-    setTimeout(() => this.restart(id).catch((err) => this._log(id, '[manager] 再起動に失敗: ' + err.message)), 1000);
+    // 待っている間に止められたら、起動し直さない
+    setTimeout(() => { if (this.statusOf(id) === 'running') this.restart(id).catch((err) => this._log(id, '[manager] 再起動に失敗: ' + err.message)); }, 1000);
   }
 
   /** サーバーを「ハブ経由」と「単体」の間で移動する */

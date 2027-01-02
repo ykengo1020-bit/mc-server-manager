@@ -334,19 +334,19 @@ function renderPublicCard(e) {
   const port = viaProxy ? ui.data.proxy.port : e.port;
   const openIt = () => runTask('playit.gg を準備中', async () => {
     const r = await api.openPlayit();
-    if (r && r.kind === 'installer') toast('playit のインストーラーを開きました。インストールが終わると、ブラウザで playit.gg が開くので、ログインしてこのPCを登録してください');
-    else toast('playit を開きました。出てきたリンクから playit.gg にログインして、このPCを登録してください');
+    if (r && r.kind === 'installer') toast('playit のインストーラーを開きました。入れ終わったら、もう一度「playitを開く」を押してください');
+    else toast('playit を開きました。初めての時は、出てきた案内から playit.gg にログインして、このPCを登録してください');
   });
   return h('div', { class: 'card' },
     h('h3', {}, ic('globe', 16), '外から参加 (playit.gg)'),
     h('p', { class: 'desc' }, 'ポート開放なしで、家の外の友達も入れるようにします。playit.gg(無料)の公式プログラムを使います。'),
     h('ol', { class: 'steps' },
-      h('li', {}, '下の「playitを開く」を押す(初回は自動でダウンロード。新しい版はインストーラーが開くので、そのまま「次へ」で入れる)'),
-      h('li', {}, 'ブラウザで playit.gg が開くので、ログイン(無料登録)して「このPCを登録 (Claim)」を押す'),
+      h('li', {}, '下の「playitを開く」を押す。初回は、公式のインストーラーが開くので「Next」で進む(Windowsの確認が出たら「はい」)'),
+      h('li', {}, '入れ終わったら、もう一度「playitを開く」を押す。出てきた案内のとおりに、playit.gg にログインして、このPCを登録する(この登録は最初の1回だけ)'),
       h('li', {}, ['playit.gg の「Tunnels」→「Add Tunnel」で「Minecraft Java」を選び、Local Port を ', h('b', {}, String(port)), ' にする']),
       h('li', {}, '表示された住所(○○.joinmc.link など)を下に貼って保存 → 友達に教える')),
     viaProxy ? h('p', { class: 'hint' }, ic('info', 13), ` ハブのサーバーなので、友達はプロキシ(入口)から入ります。トンネルはプロキシのポート ${port} にして、プロキシも起動しておいてください。`) : null,
-    h('p', { class: 'hint' }, ic('info', 13), ' うまくいかないとき: playit のウィンドウ(またはタスクトレイのアイコン)が動いたままか、トンネルの Local Port が合っているか、サーバーが起動しているかを確かめてください。'),
+    h('p', { class: 'hint' }, ic('info', 13), ' うまくいかないとき: サーバーが起動しているか、トンネルの Local Port が合っているか、playit が動いたままかを確かめてください。'),
     h('div', { class: 'row-btns' },
       h('button', { class: 'btn', onclick: openIt }, ic('external', 14), 'playitを開く'),
       h('button', { class: 'btn ghost', onclick: () => api.openUrl('https://playit.gg/download') }, ic('download', 14), '手動でダウンロード'),

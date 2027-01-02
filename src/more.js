@@ -418,7 +418,7 @@ class More {
     // これがオンだと、統合版の人のチャットが送れない
     if (!isProxy) await sd.writeProperties(this.m.dirOf(id), { 'enforce-secure-profile': 'false' });
     this.m._save();
-    this.m._task(`✅ Geyser と Floodgate を入れました。サーバーを起動すると、統合版(スマホ・Switch・Xboxなど)から ポート ${e.bedrockPort} で入れます`);
+    this.m._task(`✅ Geyser と Floodgate を入れました。サーバーを起動すると、統合版(スマホ・Windowsなど)から ポート ${e.bedrockPort} で入れます`);
   }
 
   /** 統合版用のポートを変える */

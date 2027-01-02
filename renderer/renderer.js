@@ -266,7 +266,7 @@ const TYPE_DEFS = [
   { id: 'paper', desc: 'プラグイン用の定番。軽くて安定', group: 'plugin' },
   { id: 'spigot', desc: 'プラグイン用。BuildToolsで自動ビルド(5〜15分)。単体のみ', group: 'plugin' },
   { id: 'vanilla', desc: 'MODもプラグインもない公式サーバー。単体のみ', group: 'plain' },
-  { id: 'bedrock', desc: 'スマホ・Switch・Xboxなどの統合版だけで遊ぶ公式サーバー。単体のみ', group: 'plain' },
+  { id: 'bedrock', desc: 'スマホ・Windowsなどの統合版だけで遊ぶ公式サーバー。単体のみ', group: 'plain' },
   { id: 'fabric', desc: '軽量なMODサーバー', group: 'mod' },
   { id: 'forge', desc: '定番のMODサーバー。1.20.1などの大型MODパック向け', group: 'mod' },
   { id: 'neoforge', desc: '新しいMODサーバー。1.21以降のMODの主流', group: 'mod' },
