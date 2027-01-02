@@ -352,7 +352,7 @@ function renderGeyserCard(e) {
   }
   const status = h('div', { class: 'hint' }, '確認中…');
   const install = () => runTask('Geyser を入れています', () => api.installGeyser(e.id)).then(async () => { await checkFirewall(); renderMain(); });
-  box.append(h('p', { class: 'desc' }, 'スマホ・Switch・Xbox・PS などの統合版(Bedrock)からも入れるようにします。Geyser と Floodgate(統合版の人はJava版アカウントなしで入れる)を入れます。'), status);
+  box.append(h('p', { class: 'desc' }, 'スマホなどの統合版(Bedrock)からも入れるようにします(Switch・Xbox・PS は、そのままでは入れません)。Geyser と Floodgate(統合版の人はJava版アカウントなしで入れる)を入れます。'), status);
   api.geyserStatus(e.id).then((s) => {
     if (!s.installed) return status.replaceChildren(h('button', { class: 'btn primary', onclick: install }, ic('download', 14), 'Geyser と Floodgate を入れる'));
     const port = h('input', { type: 'number', min: 1024, max: 65535, value: s.bedrockPort, style: 'max-width:130px' });
