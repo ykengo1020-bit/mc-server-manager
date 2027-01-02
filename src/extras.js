@@ -722,20 +722,21 @@ class Extras {
    * playitの公式プログラムを開く。
    * 1) もうパソコンに入っている playit (インストール版) があれば、それを開く
    * 2) なければ GitHub の最新版から Windows 用を選んでダウンロードする
-   *    - 新しい版(v1以降)は .msi のインストーラーだけのことが多いので、そのときはインストーラーを開く
+   *    - exe だけを落としても、裏で動く本体がなくて動かないので、インストーラー(.msi)を開く
    */
   async openPlayit(openPath) {
     if (process.platform !== 'win32') throw new Error('playitの自動ダウンロードはWindowsのみ対応です。https://playit.gg/download から入れてください');
     const pf = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')].filter(Boolean);
     const installed = [];
-    for (const base of pf) for (const sub of ['playit_gg\\bin\\playit.exe', 'playit_gg\\playit.exe', 'playit\\playit.exe', 'playit\\bin\\playit.exe']) installed.push(path.join(base, sub));
+    // 画面のある物(playit-gui)を先に開く。playit.exe は命令用で、それだけでは何も始まらない
+    for (const sub of ['playit_gg\\bin\\playit-gui.exe', 'playit_gg\\bin\\playitd-tray.exe', 'playit_gg\\bin\\playit.exe', 'playit_gg\\playit.exe']) for (const base of pf) installed.push(path.join(base, sub));
     for (const f of installed) { try { await fsp.access(f); await openPath(f); return { exe: f, kind: 'installed' }; } catch { /* 次 */ } }
 
     const dir = path.join(path.dirname(this.m.runtimesDir), 'playit');
     let file = null;
     try {
-      const files = (await fsp.readdir(dir)).filter((f) => /\.(exe|msi)$/i.test(f) && !/\.part$/i.test(f));
-      file = files.find((f) => /\.exe$/i.test(f)) || files[0];
+      const files = (await fsp.readdir(dir)).filter((f) => /^playit.*\.msi$/i.test(f));
+      file = files[0];
       if (file) file = path.join(dir, file);
     } catch { /* まだない */ }
     if (!file) {
@@ -746,11 +747,9 @@ class Extras {
       }
       const assets = rel.assets || [];
       const pick = (re) => assets.find((x) => re.test(x.name));
-      const asset = pick(/^playit-windows-x86_64(-signed)?\.exe$/i)
-        || pick(/windows.*(x86_64|x64|amd64).*\.exe$/i)
-        || pick(/^playit-windows-x86_64(-signed)?\.msi$/i)
+      // 今の playit は、裏で動く本体(playitd)がないと動かない。全部入りのインストーラー(.msi)を使う
+      const asset = pick(/^playit-windows-x86_64-signed\.msi$/i)
         || pick(/windows.*(x86_64|x64|amd64).*\.msi$/i)
-        || pick(/^playit-windows-x86(-signed)?\.exe$/i)
         || pick(/windows.*\.msi$/i);
       if (!asset) throw new Error('playitのWindows版が見つかりませんでした。https://playit.gg/download から入れてください');
       file = path.join(dir, asset.name);

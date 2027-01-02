@@ -17,7 +17,7 @@ const modpack = require('./modpack');
 const launchers = require('./launchers');
 const worldgen = require('./worldgen');
 const bedrock = require('./bedrock');
-const { diagnose } = require('./diagnose');
+const { diagnose, watch, portProblem } = require('./diagnose');
 
 const PROXY_ID = 'proxy';
 const FIRST_PORT = 30001;
@@ -29,7 +29,7 @@ const FIRST_RUN_TIMEOUT = 10 * 60 * 1000;
 const PACK_FIRST_RUN_TIMEOUT = 20 * 60 * 1000;
 const DEFAULT_SETTINGS = { defaultMemory: 4096, defaultMinMemory: 1024, javaArgs: '', autoRestart: false, autoStart: false, closeAction: 'quit' };
 // 壊れたjarのときに出るエラー
-const CORRUPT_JAR = /invalid block type|Failed to extract server libraries|Invalid or corrupt jarfile|zip END header not found|ZipException|invalid (stored|distance|code lengths)|Error: Unable to access jarfile/i;
+const CORRUPT_JAR = /invalid block type|Failed to extract server libraries|Invalid or corrupt jarfile|zip END header not found|ZipException(?!: Not in GZIP)|invalid (stored|distance|code lengths)|Error: Unable to access jarfile/i;
 
 /** 「-XX:+UseG1GC -Dfoo="a b"」のような文字列を引数の配列にする */
 function splitArgs(str) {
@@ -51,6 +51,8 @@ class Manager extends EventEmitter {
     this.procs = new Map();
     this.logs = new Map();
     this.statuses = new Map();
+    this.live = new Map(); // 動いている間の困りごと { id → [問題...] }
+    this.watchMemo = new Map();
     this.busy = false;
     fs.mkdirSync(baseDir, { recursive: true });
     this.cfg = this._load();
@@ -356,7 +358,7 @@ class Manager extends EventEmitter {
   }
 
   state() {
-    const wrap = (e) => e && { ...e, status: this.statusOf(e.id), icon: this.iconOf(e.id) };
+    const wrap = (e) => e && { ...e, status: this.statusOf(e.id), icon: this.iconOf(e.id), liveProblems: this.live.get(e.id) || [] };
     return {
       baseDir: this.baseDir,
       proxy: wrap(this.cfg.proxy),
@@ -387,6 +389,36 @@ class Manager extends EventEmitter {
       busyTarget: this.busyTarget || null,
       folders: this.cfg.folders || [],
       hubMenu: this.cfg.hubMenu || null,
+    };
+  }
+
+  /** 動いている間に見つけた困りごとを、画面に出す (同じ物は1つだけ。多くても5つ) */
+  _addLive(id, p) {
+    const list = (this.live.get(id) || []).filter((x) => x.id !== p.id);
+    if (list.length !== (this.live.get(id) || []).length) return; // もう出ている
+    this.live.set(id, [p, ...list].slice(0, 5));
+    this._log(id, `[manager] 🔎 ${p.title} (画面上の案内を見てください)`);
+    this.emit('changed');
+  }
+
+  clearLive(id, problemId) {
+    const list = this.live.get(id);
+    if (!list) return;
+    const rest = problemId ? list.filter((x) => x.id !== problemId) : [];
+    if (rest.length) this.live.set(id, rest); else this.live.delete(id);
+    this.emit('changed');
+  }
+
+  /** 直し方を決めるのに使う、パソコンとサーバーの今の様子 */
+  _problemCtx(id, e) {
+    const backups = path.join(this.baseDir, 'backups', id);
+    return {
+      freePort: (() => { try { return this._nextPort(e.standalone); } catch { return null; } })(),
+      portUsers: this.portUsers(e.port, id).map((s) => ({ id: s.id, name: s.id === PROXY_ID ? 'プロキシ' : s.displayName || s.name, running: this.statusOf(s.id) !== 'stopped' })),
+      totalMemMB: Math.floor(os.totalmem() / 1048576),
+      freeMemMB: Math.floor(os.freemem() / 1048576),
+      hasBackup: (() => { try { return fs.readdirSync(backups).some((f) => /\.zip$/.test(f) && !/before-restore/.test(f)); } catch { return false; } })(),
+      hasArgs: !!(e.javaArgs || this.settings().javaArgs),
     };
   }
 
@@ -1004,7 +1036,7 @@ class Manager extends EventEmitter {
       if (![8, 11, 16, 17, 21, 25].includes(j)) throw new Error('Javaのバージョンが正しくありません');
       e.java = j;
     }
-    if (patch.dismissProblems) delete e.lastProblems;
+    if (patch.dismissProblems) { delete e.lastProblems; this.clearLive(id); }
     if (patch.javaArgs != null) e.javaArgs = String(patch.javaArgs).replace(/[\r\n]+/g, ' ').trim().slice(0, 2000) || undefined;
     this._save();
   }
@@ -1053,6 +1085,11 @@ class Manager extends EventEmitter {
     // 同じポートのサーバーが動いていたら起動しない
     const clashPort = [e.port, e.bedrockPort].filter(Boolean).find((p) => this.portUsers(p, id).some((s) => this.procs.has(s.id)));
     const clash = clashPort && this.portUsers(clashPort, id).find((s) => this.procs.has(s.id));
+    if (clash && !isProxy && clashPort === e.port) {
+      // 画面に「ポートを変えて起動」のボタンを出す
+      e.lastProblems = { time: Date.now(), crashed: false, problems: [portProblem(e, this._problemCtx(id, e))] };
+      this._save();
+    }
     if (clash) throw new Error(`ポート ${clashPort} は「${clash.displayName || clash.name || 'プロキシ'}」が使っています。そちらを止めるか、設定でポートを変えてください`);
 
     if (isProxy) {
@@ -1118,10 +1155,17 @@ class Manager extends EventEmitter {
           this._log(id, line);
           if (runLines.length < 400) runLines.push(line);
           if (isBedrock) this._bedrockLine(e, line);
+          else if (!isProxy && !line.startsWith('[manager]') && !(this.firstRunIds && this.firstRunIds.has(id))) {
+            const memo = this.watchMemo.get(id) || {};
+            this.watchMemo.set(id, memo);
+            const p = watch(line, e, memo);
+            if (p) this._addLive(id, p);
+          }
           if (this.statusOf(id) === 'starting' && (isBedrock ? /\bServer started\.\s*$/ : /Done \(\d/).test(line)) {
             everRunning = true;
             if (e.lastProblems) { delete e.lastProblems; this._save(); }
             this._setStatus(id, 'running');
+            this.watchMemo.set(id, {});
             if (!configReady) this._afterFirstStart(id, e, dir);
           }
         }
@@ -1134,25 +1178,28 @@ class Manager extends EventEmitter {
       if (this.procs.get(id) !== proc) return;
       const requested = this.statusOf(id) === 'stopping';
       this.procs.delete(id);
+      this.live.delete(id);
+      this.watchMemo.delete(id);
       this._log(id, msg);
       this._setStatus(id, 'stopped');
       this.emit('exit', id, { requested, code, everRunning });
+      // 本体のjarが壊れている時は、下で自動で入れ直す。直している間は、直すボタンを出さない(二重に動くとぶつかる)
+      const autoRepair = !everRunning && !e._repairTried && CORRUPT_JAR.test(runLines.join('\n'));
       // 起動できなかった・落ちたときは原因を調べる
-      if (!requested && !isProxy && (!everRunning || code !== 0) && !(this.firstRunIds && this.firstRunIds.has(id))) {
-        const ctx = {
-          freePort: (() => { try { return this._nextPort(e.standalone); } catch { return null; } })(),
-          portUsers: this.portUsers(e.port, id).map((s) => ({ id: s.id, name: s.id === PROXY_ID ? 'プロキシ' : s.displayName || s.name, running: this.statusOf(s.id) !== 'stopped' })),
-          totalMemMB: Math.floor(os.totalmem() / 1048576),
-          freeMemMB: Math.floor(os.freemem() / 1048576),
-        };
-        const problems = diagnose((this.logs.get(id) || []).slice(-600), e, ctx);
+      if (autoRepair) delete e.lastProblems;
+      else if (!requested && !isProxy && (!everRunning || code !== 0) && !(this.firstRunIds && this.firstRunIds.has(id))) {
+        const ctx = this._problemCtx(id, e);
+        // 前に起動した時のログをまぜると、もう直した問題をまた出してしまう。今回の分だけを見る
+        const all = this.logs.get(id) || [];
+        const from = all.findLastIndex((l) => l.startsWith('[manager] 起動します'));
+        const problems = diagnose(all.slice(Math.max(0, from)).slice(-900), e, ctx);
         e.lastProblems = { time: Date.now(), crashed: everRunning, problems };
         if (problems.length) this._log(id, `[manager] 🔎 原因の候補: ${problems.map((p) => p.title).join(' / ')} (画面上の案内を見てください)`);
         this._save();
       }
       if (requested || isProxy || (this.firstRunIds && this.firstRunIds.has(id))) return;
       // jarが壊れていて起動できなかった → 直してもう一度
-      if (!everRunning && CORRUPT_JAR.test(runLines.join('\n')) && !e._repairTried) {
+      if (autoRepair) {
         e._repairTried = true;
         this._log(id, '[manager] サーバー本体のファイルが壊れているようです。ダウンロードし直して、もう一度起動します...');
         this._repairJar(e)

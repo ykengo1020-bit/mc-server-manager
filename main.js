@@ -8,6 +8,7 @@ const os = require('os');
 const { Manager, PROXY_ID } = require('./src/manager');
 const { Extras } = require('./src/extras');
 const { More } = require('./src/more');
+const { Fixer } = require('./src/fixer');
 const { WebPanel } = require('./src/webpanel');
 const share = require('./src/share');
 const worldgen = require('./src/worldgen');
@@ -471,6 +472,8 @@ app.whenReady().then(() => {
   // ---- 追加機能 その2 ----
   manager.bundledActionsJar = path.join(__dirname, 'bundled', 'MCSMActions.jar');
   const more = new More(manager);
+  const fixer = new Fixer(manager, extras);
+  fixer.more = more;
   const web = new WebPanel(manager, extras);
   web.attachFull({ handlers, lang: () => currentLang(), look: () => currentLook(), rendererDir: path.join(__dirname, 'renderer') });
   remoteBroadcast = (c, a) => web.broadcast(c, a);
@@ -590,6 +593,7 @@ app.whenReady().then(() => {
   handle('toggleFolder', (name, collapsed) => more.toggleFolder(name, collapsed));
   handle('addonUpdateAll', (id) => busyTask(async () => { const r = await manager.addons(id).updateAll((m) => manager._task(m)); manager._task(`✅ ${r.updated}個を更新しました${r.deps.length ? ` / 前提を${r.deps.length}個追加しました` : ''}`); return r; }));
   handle('addonFixDeps', (id) => busyTask(async () => { const r = await manager.addons(id).fixDependencies((m) => manager._task(m)); manager._task(r.length ? `✅ 足りなかった前提を ${r.length} 個入れました` : '✅ 足りない前提はありませんでした'); return r; }));
+  handle('fixProblem', (id, problemId) => busyTask(() => fixer.fix(id, problemId)));
   handle('disableMod', async (id, file) => {
     const dir = path.join(manager.dirOf(id), 'mods');
     const safe = path.basename(file);

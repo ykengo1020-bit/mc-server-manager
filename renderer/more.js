@@ -166,30 +166,34 @@ async function openImportFolder() {
 // ===================== クラッシュの案内 =====================
 
 function problemsBanner(e) {
-  const lp = e.lastProblems;
-  if (!lp || e.status !== 'stopped') return null;
-  const actionBtn = (p) => {
+  const live = e.status === 'running';
+  const lp = live ? { problems: e.liveProblems || [] } : e.lastProblems;
+  if (!lp || (live && !lp.problems.length) || (!live && e.status !== 'stopped')) return null;
+  const doFix = (p) => runTask(p.action.label, async () => { const msg = await api.fixProblem(e.id, p.id); if (msg) toast(msg); });
+  const fixBtn = (p) => {
     const a = p.action;
+    if (!a || a.type !== 'fix') return null;
+    return h('button', { class: 'btn small primary pb-go', onclick: async () => {
+      if (a.confirm && !(await confirmBox({ title: p.title, icon: 'wand', okLabel: a.label, body: h('p', {}, a.confirm) }))) return;
+      doFix(p);
+    } }, ic('wand', 13), a.label);
+  };
+  const moreBtn = (p) => {
+    const a = p.more;
     if (!a) return null;
-    if (a.type === 'disableMod') return h('button', { class: 'btn small primary', onclick: () => act(() => api.disableMod(e.id, a.file), `${a.file} をオフにしました。もう一度起動してみてください`) }, ic('x', 13), 'このMODをオフにする');
-    if (a.type === 'searchMod') return h('button', { class: 'btn small primary', onclick: () => { ui.addonQuery = a.query; ui.tab = 'addons'; renderMain(); } }, ic('search', 13), `「${a.query}」を探す`);
-    if (a.type === 'java') return h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(e.id, { java: a.version, dismissProblems: true }), `Java ${a.version} にしました。もう一度起動してください`) }, ic('coffee', 13), `Java ${a.version} にする`);
-    if (a.type === 'memSet') return h('button', { class: 'btn small primary', onclick: () => act(() => api.updateServer(e.id, { memory: a.memory, ...(a.minMemory ? { minMemory: a.minMemory } : {}), dismissProblems: true }), `最大メモリを ${gb(a.memory)} にしました。もう一度起動してください`) }, ic('memory', 13), `${gb(a.memory)} にする`);
-    if (a.type === 'port') return h('span', { class: 'pb-btns' },
-      a.freePort ? h('button', { class: 'btn small primary', onclick: () => act(async () => { await api.setPort(e.id, a.freePort); await api.updateServer(e.id, { dismissProblems: true }); }, `ポートを ${a.freePort} にしました。もう一度起動してください`) }, ic('plug', 13), `ポートを ${a.freePort} に変える`) : null,
-      (a.users || []).filter((u) => u.running).map((u) => h('button', { class: 'btn small', onclick: () => act(() => api.stop(u.id), `「${u.name}」を止めました`) }, ic('stop', 13), `「${u.name}」を止める`)));
+    if (a.type === 'searchMod') return h('button', { class: 'btn small', onclick: () => { ui.addonQuery = a.query; ui.tab = 'addons'; renderMain(); } }, ic('search', 13), `「${a.query}」を探す`);
     if (a.type === 'memory') return h('button', { class: 'btn small', onclick: () => { ui.tab = 'settings'; renderMain(); } }, ic('settings', 13), '設定を開く');
-    if (a.type === 'eula') return h('button', { class: 'btn small primary', onclick: () => act(() => api.start(e.id)) }, ic('play', 13), '起動する');
+    if (a.type === 'stop') return h('span', { class: 'pb-btns' }, a.users.map((u) => h('button', { class: 'btn small', onclick: () => act(() => api.stop(u.id), `「${u.name}」を止めました`) }, ic('stop', 13), `「${u.name}」を止める`)));
     return null;
   };
   return h('div', { class: 'banner problems' },
-    h('div', { class: 'pb-head' }, ic('alert', 16), h('b', {}, lp.crashed ? 'サーバーが落ちました' : 'サーバーが起動できませんでした'),
+    h('div', { class: 'pb-head' }, ic('alert', 16), h('b', {}, live ? '気づいたこと' : lp.crashed ? 'サーバーが落ちました' : 'サーバーが起動できませんでした'),
       h('button', { class: 'btn ghost small', style: 'margin-left:auto', onclick: () => act(() => api.updateServer(e.id, { dismissProblems: true })) }, '閉じる')),
     lp.problems.length
       ? lp.problems.slice(0, 5).map((p) => h('div', { class: 'pb-item' },
         h('div', { class: 'pb-title' }, p.title),
         p.detail ? h('div', { class: 'hint' }, p.detail) : null,
-        h('div', { class: 'pb-fix' }, '→ ', p.fix, ' ', actionBtn(p))))
+        h('div', { class: 'pb-fix' }, '→ ', p.fix, ' ', fixBtn(p), ' ', moreBtn(p))))
       : h('div', { class: 'hint' }, '原因を自動で見つけられませんでした。コンソールの赤いエラー(ERROR / Exception)を確認してください。'));
 }
 

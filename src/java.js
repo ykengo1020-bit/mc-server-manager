@@ -84,16 +84,21 @@ async function ensureJava(feature, runtimesDir, log = () => {}) {
 
   const job = (async () => {
     const ext = process.platform === 'win32' ? 'zip' : 'tar.gz';
-    const url = `https://api.adoptium.net/v3/binary/latest/${feature}/ga/${osName()}/${archName()}/jre/hotspot/normal/eclipse`;
+    const url = (kind) => `https://api.adoptium.net/v3/binary/latest/${feature}/ga/${osName()}/${archName()}/${kind}/hotspot/normal/eclipse`;
     const archive = path.join(runtimesDir, `java-${feature}.${ext}`);
     log(`Java ${feature} をダウンロード中...`);
     let last = 0;
-    await download(url, archive, (got, total) => {
+    const progress = (got, total) => {
       const now = Date.now();
       if (now - last < 700) return;
       last = now;
       log(`Java ${feature}: ${(got / 1048576).toFixed(1)} MB${total ? ` / ${(total / 1048576).toFixed(1)} MB` : ''}`);
-    });
+    };
+    // Java 16 のように、小さい版(JRE)が配られていない物もある。その時は開発用の版(JDK)を使う
+    try { await download(url('jre'), archive, progress); } catch (err) {
+      if (!/HTTP 404/.test(err.message)) throw err;
+      await download(url('jdk'), archive, progress);
+    }
     log(`Java ${feature} を展開中...`);
     await fs.promises.mkdir(dir, { recursive: true });
     await extract(archive, dir);

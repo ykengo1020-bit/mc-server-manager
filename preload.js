@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('api', {
   addonUpdateAll: (id) => invoke('addonUpdateAll', id),
   addonFixDeps: (id) => invoke('addonFixDeps', id),
   disableMod: (id, file) => invoke('disableMod', id, file),
+  fixProblem: (id, problemId) => invoke('fixProblem', id, problemId),
   webStatus: () => invoke('webStatus'),
   setWeb: (opts) => invoke('setWeb', opts),
   resetWebToken: () => invoke('resetWebToken'),
